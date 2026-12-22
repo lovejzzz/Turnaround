@@ -2,11 +2,13 @@
 
 A practice player for musicians, for the Mac. Slow a solo down, loop the hard bars, change the key, and learn it by ear.
 
-![Turnaround in full screen: the library, the speed dial at 50 % and a loop in the waveform](docs/turnaround.jpg)
+**[How the slow-down works](#how-the-slow-down-works)** · **[Install](#before-you-install)** · **[Using it](#using-it)**
+
+![Turnaround in full screen: the library, the speed dial at 50% and a loop in the waveform](docs/turnaround.jpg)
 
 ## What it does
 
-- **Slow down to 10 %** without changing the pitch. At 40 % and below, SLOW HD keeps the notes clear.
+- **Slow down to 10%** without changing the pitch. In full screen, at 40% and below, our own algorithm, SLOW HD, keeps the notes clear.
 - **Loop a passage**, drag its edges, and zoom into the waveform.
 - **Transpose** by up to 12 semitones in either direction.
 - **Mark places** in a song and jump back to where you started.
@@ -14,12 +16,72 @@ A practice player for musicians, for the Mac. Slow a solo down, loop the hard ba
 - **Remembers every song**: position, speed, loop, key and marks.
 - **Opens your own files**, or downloads from Spotify and YouTube links, including playlists and channels.
 
+## How the slow-down works
+
+Slowing music down means making sound that was never recorded: at 25%, three quarters of what you hear has to be filled in. The usual way is to cut the song into short overlapping pieces, called windows, and lay them out further apart. Held notes survive that. Attacks don't: a window that covers the end of one note and the start of the next stretches both together, and a sharp attack turns into a soft smear.
+
+SLOW HD, the algorithm in Turnaround, starts from one idea: **a note that begins, a note that goes on and a note that ends need different treatment, even when they sound at the same moment.** So it takes the sound apart, treats each kind in its own way, and puts it back together.
+
+Here is the same phrase, slowed down both ways. Bright lines are tones, vertical edges are attacks.
+
+![Three spectrograms of one phrase. The textbook method at 25% blurs the attacks and the grace note. Turnaround at 25% keeps their edges as sharp as in the original.](docs/slow-4-result.png)
+
+In this phrase, the four melody notes that have no grace note take 1.8 to 5.2 ms to build up. Slowed to 25%, they take 37 to 87 ms with the textbook method, and 1.8 to 5.2 ms with Turnaround.
+
+### The structure
+
+![Diagram in four steps: find the note starts, split by pitch, sort the partials into starting, going on, ending and noise, then put everything back together on one clock.](docs/slow-1-structure.png)
+
+**1. Find the note starts.** The song is searched for moments when new energy appears. Many narrow slices of the pitch range each vote for the instant they rise fastest. That is how a grace note 20 to 40 ms before its main note gets a start of its own.
+
+**2. Split by pitch.** Low notes need long windows to sound steady; high notes need short ones to sound quick. The song is therefore handled in three bands, and in each band the window length follows the music. Close to an attack, windows get shorter still.
+
+| Band | Window length |
+| --- | --- |
+| Below 350 Hz | 93 to 370 ms |
+| 350 to 2200 Hz | 93 to 190 ms |
+| Above 2200 Hz | 46 to 93 ms |
+
+**3. Sort the partials.** Every tone is made of partials: the note itself and its overtones. At each note start, Turnaround compares the partials just before with those just after, by frequency and by strength. A partial found on both sides that has not become louder is *going on*. One that is only there afterwards, or has become louder, is *starting*. One that is only there before is *ending*.
+
+![Two drawings of partials around a note start. The ordinary method puts one window over old and new notes. Turnaround gives long windows to partials that go on, and separate short ones to those that end and start.](docs/slow-2-note-start.png)
+
+The partials that go on are lifted out as a signal of their own and keep their long windows straight through the new note, so a held chord doesn't wobble each time the melody moves. What remains is cut cleanly at the note start.
+
+**4. Put it back together on one clock.** An attack is only an attack at its real speed. So the first moments of each new note play at full speed, and then the note waits at half pace until the clock has caught up. The ending note slows down to make room. Held partials never leave the clock.
+
+![Graph of song time against playback time at 25% speed. The new note runs at full speed for 49 ms, then at half pace, and is back on the clock after 0.35 seconds.](docs/slow-3-clock.png)
+
+### Three details that matter
+
+- **Breath and cymbals.** Slowed down like a tone, noise turns metallic and watery. Above 2200 Hz, Turnaround measures how much of each spot is tone and how much is noise, and replaces the noisy part with fresh noise of the same color and level, taken from the same note.
+- **Stereo.** Left and right get exactly the same corrections, so every instrument stays in its place.
+- **No waiting.** The sound is made while you listen, up to 4 seconds ahead. A loop of up to a minute and a half is made once and then repeated. If SLOW HD isn't ready yet, macOS's own slow-down fills in until it is.
+
+### Where to find it in the code
+
+| File in [`SlowHD`](SlowHD) | What it does |
+| --- | --- |
+| [`Onsets.swift`](SlowHD/Onsets.swift) | Finds the note starts |
+| [`Analysis.swift`](SlowHD/Analysis.swift) | The three bands, window lengths, tone or noise |
+| [`Layer.swift`](SlowHD/Layer.swift) | Sorts the partials, runs the clock, makes the sound |
+| [`Pitch.swift`](SlowHD/Pitch.swift) | Transposes |
+| [`Song.swift`](SlowHD/Song.swift) | Reads and measures the song, 8 seconds at a time |
+| [`Stream.swift`](SlowHD/Stream.swift) | Works ahead of playback, limits peaks, repeats loops |
+| [`DSP.swift`](SlowHD/DSP.swift) | The Fourier transform underneath |
+
+### What it can't do
+
+It works from the finished recording, not from separate instruments. A very soft attack under a loud chord can be missed, and is then slowed like a held note.
+
+<sub>About the comparison: the phrase was synthesized for this page, and one phrase is not a listening test. "Textbook" is a plain phase vocoder with one window of 93 ms and every frequency handled on its own; it is not the method macOS uses. Build-up is the time from 10% to 90% of an attack's peak, measured on the rapid changes in the sound.</sub>
+
 ## Before you install
 
 You need:
 
 - a Mac with Apple silicon (M1 or later)
-- macOS 14 or later
+- macOS 14 or later. Turnaround was built and tested on macOS 27; earlier versions should work but have not been tried
 - about 1 GB of free disk space
 - an internet connection while installing
 
