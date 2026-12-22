@@ -122,8 +122,11 @@ class Player: ObservableObject {
  /// A song brought back at start-up and not played since does not count; neither does one that has played to its end.
  var idle:Bool{file==nil || !used || (!isPlaying && region==nil && at==0 && scratchPhase==nil)}
  private var used=false // played since it was loaded
+ private var stopped=0.0 // when the engine last stopped
  func halt(){
- if engine.isRunning,!engine.isInManualRenderingMode{live?.hush()}
+ // an arrow key held down stops and starts faster than a fade is worth waiting for
+ if engine.isRunning,!engine.isInManualRenderingMode,ProcessInfo.processInfo.systemUptime-stopped>0.06{live?.hush()}
+ defer{stopped=ProcessInfo.processInfo.systemUptime}
  scratchPhase=nil;scratchReader=nil;holding=false
  generation+=1;timer?.invalidate();timer=nil
  next?.cancel();next=nil

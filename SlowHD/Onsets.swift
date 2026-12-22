@@ -31,13 +31,14 @@ enum Onsets{
  picks.append(z)}
  o+=picks.map{let c=($0+t0)*hop;if let s=surprise(x,c),s.jump>6{return max(0,s.at-Int(0.001*hz))};return refine(x,c)}
  }
- let low=cfg.bands.filter{$0.hi<500}.flatMap{Slow.detect(x,$0)};for v in low where !o.contains(where:{abs($0-v)<Int(0.09*hz)}){o.append(v)}
+ let low=cfg.bands.filter{$0.hi<500}.flatMap{Slow.detect(x,$0)};var bass=Set<Int>();for v in low where !o.contains(where:{abs($0-v)<Int(0.09*hz)}){o.append(v);bass.insert(v)}
  // keep what really brings new energy, strongest first; close neighbours must prove it in short windows
  let v1=Slow(x,{var q=cfg;q.onsets=false;return q}()),g=StereoFFT(1024);var kept=[Int]()
  let found:[(at:Int,change:(octave:Double,share:Double),force:Double)]=o.map{v in let r=gain(x,v,g);return (v,r,r.octave+20*r.share)}
  for (v,r,_) in found.sorted(by:{$0.force>$1.force}){
  let d=kept.map{abs($0-v)}.min() ?? 1<<30;guard d>Int(0.012*hz) else{continue}
- let new=surprise(x,v+Int(0.001*hz))?.jump ?? 99;guard new>=1||r.octave>=6 else{continue} // nothing unforeseen and no octave louder: not a note
+ // nothing unforeseen and no octave louder: not a note. The bass swells too slowly, and is placed too roughly, to be judged this way.
+ let new=surprise(x,v+Int(0.001*hz))?.jump ?? 99;guard new>=1||r.octave>=6||bass.contains(v) else{continue}
  if r.octave>=8||(d<Int(0.06*hz) ? r.share>0.25||new>10:v1.confirm(v)){kept.append(v)}
  }
  return kept.sorted()
@@ -61,8 +62,9 @@ enum Onsets{
  for i in from..<y.count{var v=y[i];for k in 0..<p{v-=w[k]*y[i-1-k]};sum.append(sum.last!+v*v)}
  let floor=1e-9+1e-7*R[0]/Double(M),e=Int(0.0015*x.hz)
  func split(_ N:Int)->(Int,Double){
- var best=Double.infinity,at=e;for k in e..<max(e+1,N-e){let u=Double(k)*log(sum[k]/Double(k)+floor)+Double(N-k)*log((sum[N]-sum[k])/Double(N-k)+floor);if u<best{best=u;at=k}}
- let r=min(N-at,Int(0.005*x.hz));return (at,10*log10(((sum[at+r]-sum[at])/Double(r)+floor)/(sum[at]/Double(at)+floor)))}
+ func level(_ i:Int,_ j:Int)->Double{let n=Double(j-i),v:Double=sum[j]-sum[i];return v/n+floor}
+ var best=Double.infinity,at=e;for k in e..<max(e+1,N-e){let quiet:Double=Double(k)*log(level(0,k)),loud:Double=Double(N-k)*log(level(k,N));if quiet+loud<best{best=quiet+loud;at=k}}
+ let r=min(N-at,Int(0.005*x.hz));return (at,10*log10(level(at,at+r)/level(0,at)))}
  var (at,jump)=split(N);let latest=at;while at>3*e{let q=split(at);guard q.1>10,q.0<at-e,q.0>latest-Int(0.008*x.hz) else{break};at=q.0} // two starts a few ms apart: the earlier one counts
  return (a+from+at,jump)
  }
