@@ -1,0 +1,196 @@
+import SwiftUI
+
+struct Release{let version,date:String,notes:[String]}
+/// What each version brought, newest first. build.sh stops when the version it builds is missing here.
+let releases:[Release]=[
+ Release(version:"1.56",date:"Dec 22, 2026",notes:[
+  "The app has a new name: Turnaround. It was called Spotider.",
+  "Your library is in the folder Turnaround Library now. Every song keeps its place, loop and marks.",
+  "The folder shown below the link is always the one of the song you hear."]),
+ Release(version:"1.55",date:"Dec 22, 2026",notes:[
+  "Click the wave at the top to see this window, with everything that changed."]),
+ Release(version:"1.54",date:"Dec 22, 2026",notes:[
+  "Going to full screen and back, the panels move and rearrange themselves.",
+  "Videos play in the large panel, in step with the sound at any speed. The library shows a picture from the video.",
+  "Paste a YouTube channel or a Spotify playlist and choose what to download."]),
+ Release(version:"1.53",date:"Dec 21, 2026",notes:[
+  "Open your own audio files: choose, paste or drop them, then add them to the library."]),
+ Release(version:"1.52",date:"Dec 21, 2026",notes:[
+  "SLOW HD is always on at 40% speed and below. There is no switch to think about."]),
+ Release(version:"1.51",date:"Dec 21, 2026",notes:[
+  "SLOW HD has its own lever beside the speed knob."]),
+ Release(version:"1.50",date:"Dec 21, 2026",notes:[
+  "The whole app is in English."]),
+ Release(version:"1.49",date:"Dec 21, 2026",notes:[
+  "Search the library with ⌘F.",
+  "Every song remembers its position, speed, loop and transposition.",
+  "The play keys on keyboards and headphones work.",
+  "SLOW HD also works while transposing.",
+  "A finished download no longer replaces the song you are practicing.",
+  "Playback carries on when you change headphones or speakers.",
+  "Starts faster, and uses less power when idle."]),
+ Release(version:"1.48",date:"Dec 21, 2026",notes:[
+  "SLOW HD sounds steadier: notes no longer swell and fade as much."]),
+ Release(version:"1.47",date:"Dec 21, 2026",notes:[
+  "SLOW HD: a new way of slowing music down, for clearer sound at 40% speed and below."]),
+ Release(version:"1.42 – 1.46",date:"Dec 21, 2026",notes:[
+  "Show only your favorites, and find a song’s file in Finder.",
+  "Each style brings its own film for the banner.",
+  "The macOS title bar no longer covers the controls in full screen."]),
+ Release(version:"1.35 – 1.41",date:"Dec 21, 2026",notes:[
+  "Styles for the whole case, with the knob at the top right.",
+  "New speed dials and mixer panels.",
+  "More films for the banner.",
+  "The app has its own title bar."]),
+ Release(version:"1.32 – 1.34",date:"Dec 20 – 21, 2026",notes:[
+  "Drag the record to scratch.",
+  "Mark places with B, and play again with R.",
+  "Favorites."]),
+ Release(version:"1.12 – 1.31",date:"Dec 20, 2026",notes:[
+  "Transpose by semitones, and set the volume.",
+  "Drop audio files on the window.",
+  "Loop from the pin with L, and drag the edges of the loop.",
+  "Downloads show their progress on a tape."]),
+ Release(version:"1.6 – 1.11",date:"Dec 20, 2026",notes:[
+  "Play from 10% to 200% speed, and loop a passage.",
+  "A library of your downloads.",
+  "Full screen for practicing, with a waveform you can zoom."]),
+ Release(version:"1.0 – 1.5",date:"Dec 20, 2026",notes:[
+  "Download from Spotify and YouTube, as audio or video.",
+  "Logos and banner pictures to choose from."])
+]
+
+enum WaveMark{
+ static let bars:[CGFloat]=[4,8,12,16,12,8,4]
+ static let middle=NSColor(srgbRed:1,green:0.46,blue:0.29,alpha:1),side=NSColor(srgbRed:0.773,green:0.678,blue:0.58,alpha:1)
+}
+/// The wave in the title bar. A click opens About; dragging it moves the window, like the rest of the bar.
+final class WaveKey:NSButton,NSPopoverDelegate{
+ private var hovered=false{didSet{needsDisplay=true}}
+ private var area:NSTrackingArea?
+ private var about:NSPopover?
+ /// The click that closed the window must not open it again.
+ private var closing:TimeInterval = -1
+ private var pressed:NSEvent?
+ private var escape:Any?
+ init(){
+  super.init(frame:.zero)
+  title="";isBordered=false;focusRingType = .exterior;setButtonType(.momentaryChange)
+  toolTip="About Turnaround";setAccessibilityLabel("About Turnaround")
+  target=self;action=#selector(show)
+ }
+ required init?(coder:NSCoder){fatalError()}
+ override var mouseDownCanMoveWindow:Bool{false}
+ override func acceptsFirstMouse(for event:NSEvent?)->Bool{true}
+ override func updateTrackingAreas(){
+  super.updateTrackingAreas()
+  if let area{removeTrackingArea(area)}
+  let item=NSTrackingArea(rect:.zero,options:[.mouseEnteredAndExited,.activeAlways,.inVisibleRect],owner:self)
+  addTrackingArea(item);area=item
+ }
+ override func mouseEntered(with event:NSEvent){hovered=true}
+ override func mouseExited(with event:NSEvent){hovered=false}
+ override func mouseDown(with event:NSEvent){
+  if event.timestamp==closing{return}
+  pressed=event;isHighlighted=true
+ }
+ override func mouseDragged(with event:NSEvent){
+  guard let first=pressed,hypot(event.locationInWindow.x-first.locationInWindow.x,event.locationInWindow.y-first.locationInWindow.y)>3 else{return}
+  pressed=nil;isHighlighted=false;window?.performDrag(with:first)
+ }
+ override func mouseUp(with event:NSEvent){
+  guard pressed != nil else{return}
+  pressed=nil;isHighlighted=false
+  if bounds.contains(convert(event.locationInWindow,from:nil)){show()}
+ }
+ override func draw(_ dirtyRect:NSRect){
+  for (i,h) in WaveMark.bars.enumerated(){
+   let color=i==3 ? WaveMark.middle:WaveMark.side
+   (isHighlighted ? color.blended(withFraction:0.3,of:.black)!:hovered ? color.blended(withFraction:0.45,of:.white)!:color).setFill()
+   NSBezierPath(roundedRect:NSRect(x:bounds.midX+CGFloat(i-3)*5-1,y:bounds.midY-h/2,width:2,height:h),xRadius:1,yRadius:1).fill()
+  }
+ }
+ @objc func show(){
+  if let about{about.close();return}
+  guard let window,window.attachedSheet==nil,(window as? ChassisWindow)?.flight?.busy != true else{return}
+  let host=NSHostingController(rootView:About())
+  host.sizingOptions=[.preferredContentSize]
+  let item=NSPopover();item.behavior = .transient;item.appearance=NSAppearance(named:.darkAqua);item.contentViewController=host;item.delegate=self
+  item.show(relativeTo:bounds.insetBy(dx:0,dy:4),of:self,preferredEdge:.maxY);about=item
+  escape=NSEvent.addLocalMonitorForEvents(matching:.keyDown){[weak self] event in // the keyboard stays with the player
+   guard event.keyCode==53,let about=self?.about else{return event}
+   about.close();return nil
+  }
+  if let frame=host.view.superview{ // the arrow in the color of the window
+   let back=NSBox(frame:frame.bounds);back.boxType = .custom;back.borderWidth=0;back.fillColor=NSColor(srgbRed:25/255,green:23/255,blue:21/255,alpha:1)
+   back.autoresizingMask=[.width,.height];frame.addSubview(back,positioned:.below,relativeTo:host.view)
+  }
+ }
+ private func done(){if let escape{NSEvent.removeMonitor(escape)};escape=nil;about=nil}
+ /// Before full screen: it would stay behind in the air.
+ func dismiss(){about?.animates=false;about?.close()}
+ func popoverWillClose(_ notification:Notification){closing=NSApp.currentEvent?.timestamp ?? -1;done()}
+}
+struct About:View{
+ @AppStorage("caseHardware") private var skin=3
+ @State private var history=false
+ @State private var grown=false
+ @Environment(\.accessibilityReduceMotion) private var still
+ private var version:String{Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""}
+ private var ivory:Color{CaseStyle(skin).text}
+ var body:some View{
+  Group{if history{changes}else{front}}
+  .padding(14).frame(width:340)
+  .background(Plate(bottom:6)).padding(8).background(Color(hex:0x191715))
+  .environment(\.caseID,CaseStyle(skin).id).environment(\.colorScheme,.dark)
+ }
+ private var front:some View{
+  VStack(spacing:12){
+   VStack(spacing:14){
+    HStack(spacing:9){
+     ForEach(0..<7,id:\.self){i in
+      Capsule().fill(Color(nsColor:i==3 ? WaveMark.middle:WaveMark.side)).frame(width:6,height:grown || still ? WaveMark.bars[i]*3.5:6)
+      .animation(still ? nil:.spring(response:0.5,dampingFraction:0.55).delay(0.06*Double(abs(i-3))+0.08),value:grown)
+     }
+    }.frame(height:58).accessibilityHidden(true)
+    Text("TURNAROUND").font(.system(size:30,weight:.black)).tracking(-1.3).foregroundStyle(Color(hex:0xffeedb))
+   }.frame(maxWidth:.infinity).frame(height:154).glassPanel()
+   Button{history=true}label:{
+    HStack(spacing:8){
+     Text("Version "+version).font(.system(size:13,weight:.semibold)).monospacedDigit()
+     Spacer()
+     Text("What’s new").font(.system(size:12)).foregroundStyle(ivory.opacity(0.62))
+     Image(systemName:"chevron.right").font(.system(size:10,weight:.bold)).foregroundStyle(ivory.opacity(0.62))
+    }.foregroundStyle(ivory).padding(.horizontal,13).frame(height:38).glassPanel().contentShape(Rectangle())
+   }.buttonStyle(.plain).help("See what changed in each version").accessibilityLabel("Version "+version+", what’s new")
+   Text("Made by Tian Xing").font(.system(size:13,weight:.semibold)).engraved().padding(.vertical,2)
+  }.onAppear{grown=true}
+ }
+ private var changes:some View{
+  VStack(alignment:.leading,spacing:10){
+   Button{history=false}label:{
+    HStack(spacing:7){Image(systemName:"chevron.left").font(.system(size:11,weight:.bold));Text("What’s New").font(.system(size:16,weight:.bold))}.engraved().contentShape(Rectangle())
+   }.buttonStyle(.plain).padding(.horizontal,3).help("Back").accessibilityLabel("Back")
+   ScrollView{
+    VStack(alignment:.leading,spacing:0){
+     ForEach(releases,id:\.version){item in
+      VStack(alignment:.leading,spacing:6){
+       HStack(alignment:.firstTextBaseline){
+        Text(item.version).font(.system(size:13,weight:.bold)).monospacedDigit().foregroundStyle(item.version==version ? Color(nsColor:WaveMark.middle):ivory)
+        Spacer()
+        Text(item.date).font(.system(size:11)).foregroundStyle(ivory.opacity(0.6))
+       }.accessibilityElement(children:.combine).accessibilityAddTraits(.isHeader)
+       ForEach(item.notes,id:\.self){note in
+        HStack(alignment:.firstTextBaseline,spacing:7){
+         Text("•").foregroundStyle(ivory.opacity(0.5)).accessibilityHidden(true)
+         Text(note).fixedSize(horizontal:false,vertical:true)
+        }.font(.system(size:12)).foregroundStyle(ivory.opacity(0.88))
+       }
+      }.padding(.horizontal,13).padding(.vertical,11).frame(maxWidth:.infinity,alignment:.leading)
+      .overlay(alignment:.bottom){Rectangle().fill(.white.opacity(0.07)).frame(height:1)}
+     }
+    }
+   }.frame(height:372).clipShape(RoundedRectangle(cornerRadius:4)).glassPanel()
+  }
+ }
+}

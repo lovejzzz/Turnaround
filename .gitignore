@@ -1,0 +1,14 @@
+.DS_Store
+__pycache__/
+# built app, tries and pictures
+/work/
+/outputs/
+# not used by the app
+/icon.py
+/marks/scene.png
+/scenes/0.png
+/scenes/4.png
+/scenes/8.png
+/scenes/9.png
+/scenes/10.png
+/scenes/11.png

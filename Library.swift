@@ -1,0 +1,163 @@
+import SwiftUI
+extension Notification.Name{static let findSong=Notification.Name("Turnaround.findSong")}
+struct Entry:Decodable,Identifiable{
+ let name:String,title:String,artist:String,album:String,cover:String,stamp:String
+ let date:Double,length:Double
+ var id:String{name}
+ var src:URL{folder.appendingPathComponent(name)}
+ func matches(_ words:[Substring])->Bool{
+ let text=title+"\n"+artist+"\n"+album+"\n"+name
+ return words.allSatisfy{text.range(of:$0,options:[.caseInsensitive,.diacriticInsensitive,.widthInsensitive]) != nil}
+ }
+ var time:String{String(format:"%d:%02d",Int(length)/60,Int(length)%60)}
+}
+class Library:ObservableObject{
+ @Published var entries=[Entry]()
+ private let artwork=NSCache<NSString,NSImage>()
+ func thumbnail(_ row:Entry)->NSImage?{
+ let key=(row.cover+row.stamp) as NSString
+ if let cached=artwork.object(forKey:key){return cached}
+ guard let image=NSImage(contentsOfFile:row.cover) else{return nil}
+ artwork.countLimit=80;artwork.setObject(image,forKey:key)
+ return image
+ }
+ /// Shows the cover as the file's icon in Finder. The song has not changed, so its modification time is put back to the
+ /// nanosecond: the library, the downloader and the waveforms all recognise a file by it.
+ static func dress(_ file:URL,_ cover:String)->Bool{
+ guard let art=NSImage(contentsOfFile:cover),art.size.width>0,art.size.height>0 else{return false}
+ let side=max(art.size.width,art.size.height)
+ let icon=NSImage(size:NSSize(width:side,height:side),flipped:false){_ in
+ art.draw(in:NSRect(x:(side-art.size.width)/2,y:(side-art.size.height)/2,width:art.size.width,height:art.size.height));return true
+ }
+ var info=stat();guard stat(file.path,&info)==0 else{return false}
+ let done=NSWorkspace.shared.setIcon(icon,forFile:file.path,options:[])
+ let times=[info.st_atimespec,info.st_mtimespec];utimensat(AT_FDCWD,file.path,times,0)
+ return done
+ }
+ var task=UUID()
+ private var looking=false,again=false
+ /// One look at a time: many downloads may arrive together.
+ func refresh(){
+ if looking{again=true;return}
+ looking=true;let tag=UUID();task=tag
+ DispatchQueue.global(qos:.utility).async{
+ let proc=Process(),pipe=Pipe()
+ proc.executableURL=runtime;proc.arguments=["-I",Bundle.main.path(forResource:"library",ofType:"py")!]
+ proc.standardOutput=pipe
+ do{try proc.run()}catch{DispatchQueue.main.async{self.looking=false};return}
+ let data=pipe.fileHandleForReading.readDataToEndOfFile()
+ proc.waitUntilExit()
+ let list=data.split(separator:10).compactMap{try? JSONDecoder().decode(Entry.self,from:Data($0))}.sorted{$0.date>$1.date}
+ DispatchQueue.main.async{
+ self.looking=false
+ if self.again{self.again=false;self.entries=list;self.refresh();return}
+ self.entries=list
+ Player.warm(list.map{$0.src})
+ self.dressNext(list.filter{!$0.cover.isEmpty && UserDefaults.standard.string(forKey:"icon."+$0.name) != $0.stamp}[...],tag)
+ }
+ }
+ }
+ /// One song at a time (each takes about a tenth of a second), so that the window never freezes.
+ private func dressNext(_ rest:ArraySlice<Entry>,_ tag:UUID){
+ guard tag==task,let entry=rest.first else{return}
+ if Library.dress(entry.src,entry.cover){UserDefaults.standard.set(entry.stamp,forKey:"icon."+entry.name)}
+ DispatchQueue.main.asyncAfter(deadline:.now()+0.1){self.dressNext(rest.dropFirst(),tag)}
+ }
+}
+struct Shelf:View{
+ @Environment(\.caseID) private var skin
+ private var ivory:Color{CaseStyle(skin).text}
+ private var fire:Color{CaseStyle(skin).glow}
+ @ObservedObject var library:Library
+ let imported:URL?
+ @State private var playing:URL?
+ private var current:URL?{imported ?? playing}
+ @State private var favoritesOnly=false
+ @State private var query=""
+ @FocusState private var searching:Bool
+ @State private var stars=Set(UserDefaults.standard.stringArray(forKey:"goldStars") ?? [])
+ let player:Player
+ @Environment(\.accessibilityReduceMotion) private var reduced
+ let wide:Bool
+ let pick:(Entry)->Void
+ var body:some View{
+ let words=query.split(whereSeparator:{$0.isWhitespace})
+ let visible=library.entries.filter{(!favoritesOnly || stars.contains($0.name)) && $0.matches(words)}
+ VStack(spacing:7){
+ HStack{
+ Text("LIBRARY").tracking(2).font(.system(size:11,weight:.bold,design:.monospaced)).engraved().part("library")
+ Spacer()
+ HStack(spacing:5){
+ Image(systemName:"magnifyingglass").font(.system(size:10,weight:.bold)).foregroundStyle(ivory.opacity(0.6))
+ TextField("",text:$query,prompt:Text("Search").foregroundColor(ivory.opacity(0.42))).textFieldStyle(.plain).font(.system(size:12)).foregroundStyle(ivory)
+ .focused($searching).onSubmit{if !query.isEmpty,let first=visible.first{pick(first)}}
+ .onExitCommand{query="";searching=false}.accessibilityLabel("Search library")
+ if !query.isEmpty{
+ Button{query=""}label:{Image(systemName:"xmark.circle.fill").font(.system(size:11)).foregroundStyle(ivory.opacity(0.6)).contentShape(Rectangle())}
+ .buttonStyle(.plain).help("Clear").accessibilityLabel("Clear search")
+ }
+ }.padding(.horizontal,7).frame(width:190,height:18).background(.black.opacity(0.72),in:RoundedRectangle(cornerRadius:5))
+ .part("search").onTapGesture{searching=true}.help("Search by title, artist, or album  (⌘F)")
+ .onChange(of:searching){player.typing=searching}
+ .onReceive(NotificationCenter.default.publisher(for:.findSong)){_ in searching=true}
+ Button{favoritesOnly.toggle()}label:{
+ Image(systemName:favoritesOnly ? "star.fill":"star").font(.system(size:13,weight:.semibold))
+ .foregroundStyle(favoritesOnly ? Color(hex:0xffce68):CaseStyle(skin).engraving)
+ .frame(width:26,height:18).background(favoritesOnly ? Color.black.opacity(0.72):Color.clear,in:RoundedRectangle(cornerRadius:5))
+ .contentShape(Rectangle())
+ }.buttonStyle(.plain).part("starred").help(favoritesOnly ? "Show all songs":"Show favorites only")
+ .accessibilityLabel(favoritesOnly ? "Show all songs":"Show favorites only").accessibilityAddTraits(favoritesOnly ? .isSelected:[])
+ }
+ if visible.isEmpty && (favoritesOnly || !words.isEmpty){
+ Text(words.isEmpty ? "No favorites yet":"No matches").font(.system(size:12)).foregroundStyle(ivory.opacity(0.72)).frame(maxWidth:.infinity,maxHeight:wide ? .infinity:54).glassPanel().part("list")
+ }else if wide || !visible.isEmpty{
+ ScrollView(.vertical){rows(visible)}.id(favoritesOnly)
+ .frame(maxHeight:wide ? .infinity:CGFloat(visible.count*56-2))
+ .clipShape(RoundedRectangle(cornerRadius:4)).glassPanel().part("list")
+ }
+ if !wide{Spacer(minLength:0)}
+ }.padding(12).background(Plate(bottom:wide ? 6:16)).part("shelf")
+ .onReceive(player.$file.removeDuplicates()){playing=$0}
+ }
+ func rows(_ visible:[Entry])->some View{
+ LazyVStack(spacing:2){
+ ForEach(visible){row in
+ HStack(spacing:7){
+ HStack(spacing:11){
+ Circle().fill(current==row.src ? fire:.black).frame(width:6,height:6).shadow(color:current==row.src ? fire:.clear,radius:3).animation(reduced ? nil:.easeInOut(duration:0.19),value:current==row.src)
+ if !row.cover.isEmpty,let im=library.thumbnail(row){Image(nsImage:im).resizable().scaledToFill().frame(width:38,height:38).clipShape(RoundedRectangle(cornerRadius:4))}else{Image(systemName:"music.note").frame(width:38,height:38)}
+ VStack(alignment:.leading,spacing:2){
+ Text(row.title).font(.system(size:13,weight:.semibold)).lineLimit(1)
+ Text(row.artist+" · "+row.album).font(.system(size:11)).foregroundStyle(.secondary).lineLimit(1)
+ }
+ Spacer()
+ }.contentShape(Rectangle()).onTapGesture{pick(row)}
+ Button{NSWorkspace.shared.activateFileViewerSelecting([row.src])}label:{
+ HStack(spacing:5){
+ Image(systemName:"folder").font(.system(size:12))
+ Text(row.src.pathExtension.uppercased()).font(.system(size:10,design:.monospaced))
+ }.foregroundStyle(ivory.opacity(0.78)).frame(height:38).contentShape(Rectangle())
+ }.buttonStyle(.plain).fixedSize().help("Show in Finder: "+row.src.lastPathComponent).accessibilityLabel("Show in Finder: "+row.title)
+ Text(row.time).foregroundStyle(ivory).font(.system(size:12,design:.monospaced)).fixedSize().onTapGesture{pick(row)}
+ let marked=stars.contains(row.name)
+ Button{
+ if marked{stars.remove(row.name)}else{stars.insert(row.name)}
+ UserDefaults.standard.set(Array(stars),forKey:"goldStars")
+ }label:{
+ Image(systemName:marked ? "star.fill":"star")
+ .foregroundStyle(marked ? Color(hex:0xf4c26c):ivory.opacity(0.42))
+ .shadow(color:marked ? .orange.opacity(0.42):.clear,radius:4).frame(width:30,height:38).contentShape(Rectangle())
+ }.buttonStyle(.plain).help(marked ? "Remove from favorites":"Add to favorites")
+ .accessibilityLabel(marked ? "Remove from favorites":"Add to favorites")
+ }.padding(.leading,8).padding(.trailing,4).frame(height:54).background(ivory.opacity(0.01))
+ }
+ }.background(alignment:.topLeading){
+ if let index=visible.firstIndex(where:{$0.src==current}){
+ RoundedRectangle(cornerRadius:4).fill(LinearGradient(colors:[ivory.opacity(0.16),ivory.opacity(0.075)],startPoint:.leading,endPoint:.trailing))
+ .frame(height:54).offset(y:CGFloat(index)*56)
+ .animation(reduced ? nil:.timingCurve(0.22,0.76,0.26,1,duration:0.30),value:index)
+ .allowsHitTesting(false)
+ }
+ }
+ }
+}

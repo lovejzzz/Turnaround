@@ -1,0 +1,1237 @@
+import SwiftUI
+import AVFoundation
+import Combine
+import UniformTypeIdentifiers
+
+struct DiscAnchor:PreferenceKey{
+ static var defaultValue:Anchor<CGRect>?{nil}
+ static func reduce(value:inout Anchor<CGRect>?,nextValue:()->Anchor<CGRect>?){value=nextValue() ?? value}
+}
+/// Asked from other threads whether a song is still the one loaded.
+private final class Wanted:@unchecked Sendable{
+ private weak var p:Player?;private let id:UUID
+ init(_ p:Player,_ id:UUID){self.p=p;self.id=id}
+ var still:Bool{Thread.isMainThread ? p?.ticket==id:DispatchQueue.main.sync{p?.ticket==id}}
+}
+class Player: ObservableObject {
+ @Published var marks=[TapeMark]()
+ @Published var file:URL?
+ @Published var image:NSImage?
+ @Published var problem=""
+ @Published var duration=0.0
+ @Published var isPlaying=false{didSet{follow()}}
+ var discAngle=0.0
+ private var rotationTime=ProcessInfo.processInfo.systemUptime
+ private var velocity=0.0
+ private var settling:Timer?
+ private var changeTime=0.0
+ private(set) var outgoing=[Float]()
+ private(set) var handoff=1.0
+ private var reduced:Bool{NSWorkspace.shared.accessibilityDisplayShouldReduceMotion}
+ func replaceTrace(_ samples:[Float]){
+ guard !samples.isEmpty else{outgoing=[];peaks=[];handoff=1;return}
+ outgoing = reduced ? []:peaks
+ peaks=samples
+ handoff=outgoing.isEmpty ? 1:0
+ changeTime=ProcessInfo.processInfo.systemUptime
+ if !outgoing.isEmpty{animateWhenPaused()}
+ }
+ // The turntable coasts independently of the audio transport.
+ private func animateWhenPaused(){
+ guard !isPlaying,settling==nil,velocity>0 || !outgoing.isEmpty else{return}
+ rotationTime=ProcessInfo.processInfo.systemUptime
+ let timer=Timer(timeInterval:1/60,repeats:true){[weak self] timer in
+ guard let self else{timer.invalidate();return}
+ self.advanceMotion()
+ self.objectWillChange.send()
+ if self.isPlaying || (self.velocity==0 && self.outgoing.isEmpty){
+ timer.invalidate();self.settling=nil
+ }
+ }
+ settling=timer;RunLoop.main.add(timer,forMode:.common)
+ }
+ private func advanceMotion(){
+ let now=ProcessInfo.processInfo.systemUptime
+ let dt=min(0.09,now-rotationTime)
+ rotationTime=now
+ let target=isPlaying ? 200*Double(pitch.rate):0
+ let next=velocity+min(1,dt/(isPlaying ? 0.16:0.20))*(target-velocity)
+ velocity = reduced || next<1 ? 0:next
+ discAngle=(discAngle+velocity*dt).truncatingRemainder(dividingBy:360)
+ if !outgoing.isEmpty{
+ handoff=reduced ? 1:min(1,(now-changeTime)/0.52)
+ if handoff>=1{outgoing=[]}
+ }
+ }
+ let engine=AVAudioEngine(), node=AVAudioPlayerNode(), pitch=AVAudioUnitTimePitch()
+ private let fader=AVAudioMixerNode() // fades the system unit; its volume glides, a player node's jumps
+ var audio:AVAudioFile?
+ var temporary:URL?
+ @Published var peaks=[Float]()
+ @Published var at=0.0{didSet{follow()}}
+ @Published var speed=100
+ @Published var region:ClosedRange<Double>?
+ private var generation=0
+ private var anchor=0.0
+ private var timer:Timer?
+ @Published var zoom=1.0
+ @Published var offset=0.0
+ func scale(_ factor:Double,_ fraction:Double){
+ guard duration>0 else{return}
+ let pin=at/duration
+ let relative=(pin-offset)*zoom
+ let anchor=(0...1).contains(relative) ? relative:fraction
+ let focus=offset+anchor/zoom
+ zoom=min(64,max(1,zoom*factor))
+ offset=max(0,min(1-1/zoom,focus-anchor/zoom))
+ }
+ @Published var volume=100
+ @Published var semitones=0
+ @Published var sourceKey:Int?
+ var targetKey:Int?{sourceKey.map{($0+semitones+12)%12}}
+ func setTarget(_ key:Int){
+ guard let root=sourceKey else{return}
+ let delta=(key-root+12)%12
+ transpose(delta>6 ? delta-12:delta)
+ }
+ func transpose(_ steps:Int){
+ semitones=max(-12,min(12,steps))
+ pitch.pitch=studio ? Float(semitones*100):0;if isPlaying{route()}else{readyFine()}
+ }
+ func setVolume(_ v:Int){
+ volume=max(0,min(100,v));applyGain()
+ }
+ @Published var studio=false
+ var activeLoop:ClosedRange<Double>?{studio ? region:nil}
+ func mode(_ full:Bool){
+ guard full != studio else{return}
+ // Only the loop boundary changes the scheduled audio segments.
+ let reschedule=isPlaying && region != nil
+ holding=false
+ if reschedule{tick()}
+ studio=full
+ pitch.rate=full ? Float(speed)/100:1
+ pitch.pitch=full ? Float(semitones*100):0
+ if reschedule{begin()}else if isPlaying{route()}else{readyFine()}
+ }
+ func rate(_ n:Int){
+ speed=min(200,max(10,n));pitch.rate=studio ? Float(speed)/100:1
+ if isPlaying{route()}else{readyFine()}
+ }
+ /// Nothing is being practised, so another song may take its place unasked.
+ /// A song brought back at start-up and not played since does not count; neither does one that has played to its end.
+ var idle:Bool{file==nil || !used || (!isPlaying && region==nil && at==0 && scratchPhase==nil)}
+ private var used=false // played since it was loaded
+ func halt(){
+ scratchPhase=nil;scratchReader=nil;holding=false
+ generation+=1;timer?.invalidate();timer=nil
+ next?.cancel();next=nil
+ node.stop();pitch.reset();isPlaying=false;animateWhenPaused() // left without input for a while, the unit stops asking for any
+ if engine.isRunning{engine.pause()}
+ for v in voices{v.drop()}
+ live=nil;onNode=false;fineLive=false
+ fader.outputVolume=1;applyGain()
+ }
+ // Every song keeps its own place, speed, loop, zoom and key: [at, speed, loop from, loop to, zoom, offset, semitones, key].
+ private static func practiceKey(_ url:URL)->String{"practice."+url.path}
+ private var kept=[Double]()
+ /// Writes down where practice stands, if anything changed. Called every few seconds, so that a crash costs next to nothing.
+ func remember(){
+ guard let file,duration>0,!holding else{return}
+ let from:Double=region?.lowerBound ?? -1,to:Double=region?.upperBound ?? -1,key=Double(sourceKey ?? -1)
+ let now:[Double]=[at,Double(speed),from,to,zoom,offset,Double(semitones),key,Double(volume)]
+ guard now != kept else{return}
+ kept=now
+ let d=UserDefaults.standard
+ d.set(volume,forKey:"gainPercent");d.set(file.path,forKey:"practiceFile")
+ d.set(Array(now.dropLast()),forKey:Player.practiceKey(file))
+ }
+ private func recall(){
+ kept=[]
+ guard let file,let s=UserDefaults.standard.array(forKey:Player.practiceKey(file)) as? [Double],s.count==8 else{rate(100);return}
+ if (0..<12).contains(Int(s[7])){sourceKey=Int(s[7])}
+ transpose(Int(s[6]));at=max(0,min(duration,s[0]));rate(Int(s[1]))
+ if s[2]>=0 && s[3]>s[2] && s[3]<=duration{region=s[2]...s[3]}
+ zoom=min(64,max(1,s[4]));offset=max(0,min(1-1/zoom,s[5]))
+ }
+ /// Up to 1.48 there was a single record, for the last song only.
+ private static func adoptOldRecord(){
+ let d=UserDefaults.standard
+ guard let old=d.array(forKey:"practiceState") as? [Double],old.count==6,let path=d.string(forKey:"practiceFile") else{return}
+ let key=practiceKey(URL(fileURLWithPath:path))
+ if d.object(forKey:key)==nil{d.set(old+[Double(d.integer(forKey:"practiceSteps")),Double(d.object(forKey:"practiceRoot") as? Int ?? -1)],forKey:key)}
+ for k in ["practiceState","practiceSteps","practiceRoot","gainMuted"]{d.removeObject(forKey:k)}
+ }
+ func dispose(){
+ remember();halt();engine.stop();audio=nil;song=nil;standby?.cancel();standby=nil;for v in voices{v.empty()}
+ if let temp=temporary{try? fm.removeItem(at:temp);temporary=nil}
+ film?.close();film=nil
+ }
+ func zoomAtPin(_ factor:Double){
+ guard duration>0 else{return}
+ let pin=at/duration
+ let relative=(pin-offset)*zoom
+ let fraction=(0...1).contains(relative) ? relative:0.5
+ withAnimation(reduced ? nil:.timingCurve(0.22,0.70,0.26,1,duration:0.24)){
+ zoom=min(64,max(1,zoom*factor))
+ offset=max(0,min(1-1/zoom,pin-fraction/zoom))
+ }
+ }
+ @Published var loopSeconds=Double(UserDefaults.standard.integer(forKey:"loopSeconds")>0 ? UserDefaults.standard.integer(forKey:"loopSeconds"):5)
+ @Published var trialSeconds:Double?
+ var shownRange:ClosedRange<Double>?{
+ guard let r=activeLoop else{return nil}
+ if let t=trialSeconds{return r.lowerBound...min(duration,r.lowerBound+t)}
+ return r
+ }
+ var currentLength:Double{if let r=shownRange{return r.upperBound-r.lowerBound};return trialSeconds ?? loopSeconds}
+ var secondsText:String{
+ let n=currentLength
+ return String(format:abs(n-n.rounded())<0.05 ? "%.0fs":"%.1fs",n)
+ }
+ func setSeconds(_ seconds:Double){
+ trialSeconds=nil
+ loopSeconds=max(1,seconds.rounded())
+ UserDefaults.standard.set(Int(loopSeconds),forKey:"loopSeconds")
+ if let r=activeLoop{
+ let end=min(duration,r.lowerBound+loopSeconds)
+ revealRange(r.lowerBound,end)
+ resize(r.lowerBound...end)
+ }
+ }
+ /// Moves the edges of the loop. A pin that was inside stays inside.
+ func resize(_ r:ClosedRange<Double>){
+ let inside=region?.contains(at)==true
+ region=r;seek(inside && at>=r.upperBound ? r.lowerBound:at)
+ }
+ func toggleLoop(){
+ guard studio,duration>0 else{return}
+ if region != nil{clearLoop();return}
+ if isPlaying{tick()}
+ let start=at
+ guard duration-start>=0.1 else{return}
+ let end=min(duration,start+loopSeconds)
+ revealRange(start,end)
+ loop(start,end)
+ }
+ func revealRange(_ start:Double,_ end:Double){
+ if (end-start)*zoom>duration*0.88{zoom=max(1,duration*0.88/(end-start))}
+ if start/duration<offset || end/duration>offset+1/zoom{
+ offset=max(0,min(1-1/zoom,start/duration-0.06/zoom))
+ }
+ }
+ func seek(_ t:Double){
+ let resume=isPlaying;halt()
+ at=max(0,min(t,duration))
+ if duration>0 && (at/duration<offset || at/duration>offset+1/zoom){
+ offset=max(0,min(1-1/zoom,at/duration-0.5/zoom))
+ }
+ if resume{begin()}else{readyFine()}
+ }
+ func loop(_ a:Double,_ b:Double){
+ let lo=max(0,min(a,b)),hi=min(duration,max(a,b))
+ if hi-lo<0.1{return}
+ region=lo...hi;seek(lo)
+ }
+ func clearLoop(){region=nil;seek(at)}
+ /// While the pin is dragged it shows where it will land; the sound goes on until it is let go.
+ private(set) var holding=false
+ func hold(_ t:Double){holding=isPlaying;at=max(0,min(t,duration))}
+ var typing=false // the search field has the keyboard
+ @Published var spaceDown=false
+ private(set) var replayPoint=0.0
+ func toggle(){
+ if isPlaying{tick();halt();readyFine()}
+ else{replayPoint=at>=duration-0.00005 ? 0:at;begin()}
+ }
+ func replay(){
+ guard audio != nil,duration>0,scratchPhase==nil else{return}
+ seek(replayPoint)
+ if !isPlaying{begin()}
+ }
+ private var scratchPhase:Double?
+ private var resumeDisc=false
+ private var grainTime=0.0
+ private var turnTime=0.0
+ private var scratchReader:AVAudioFile?
+ // Read a short window independently of the scheduled track, then resample it
+ // in the direction of the hand. Ramp both ends to avoid clicks at rest.
+ static func grain(_ f:AVAudioFile,at time:Double,velocity:Double)->AVAudioPCMBuffer?{
+ let fmt=f.processingFormat,hz=fmt.sampleRate
+ let rate=max(0.28,min(3.0,abs(velocity)))
+ let count=Int(hz*0.046)
+ let length=Int(Double(count)*rate)+2
+ let center=Int64(max(0,time)*hz)
+ let first=max(0,center-Int64(length/2))
+ guard first<f.length,let input=AVAudioPCMBuffer(pcmFormat:fmt,frameCapacity:AVAudioFrameCount(length)),
+ let output=AVAudioPCMBuffer(pcmFormat:fmt,frameCapacity:AVAudioFrameCount(count)) else{return nil}
+ f.framePosition=first
+ do{try f.read(into:input)}catch{return nil}
+ guard let src=input.floatChannelData,let dst=output.floatChannelData,input.frameLength>1 else{return nil}
+ let n=min(count,Int(Double(input.frameLength-1)/rate))
+ guard n>1 else{return nil}
+ output.frameLength=AVAudioFrameCount(n)
+ for j in 0..<n{
+ let phase=Double(velocity<0 ? n-1-j:j)*rate
+ let k=Int(phase),mix=Float(phase-Double(k))
+ let gain=Float(min(1,Double(min(j,n-1-j))/(hz*0.004)))
+ for channel in 0..<Int(fmt.channelCount){
+ let samples=src[channel]
+ dst[channel][j]=(samples[k]*(1-mix)+samples[k+1]*mix)*gain
+ }
+ }
+ return output
+ }
+ func scratch(_ point:CGPoint,side:CGFloat,ended:Bool){
+ guard let f=audio,duration>0 else{return}
+ let x=point.x-side/2,y=point.y-side/2
+ let a=atan2(y,x)
+ if scratchPhase==nil{
+ guard !ended,hypot(x,y)>4 else{return}
+ resumeDisc=isPlaying
+ if isPlaying{tick()}
+ halt();settling?.invalidate();settling=nil;velocity=0
+ scratchPhase=a;turnTime=ProcessInfo.processInfo.systemUptime;grainTime=turnTime-0.05
+ scratchReader=try? AVAudioFile(forReading:f.url)
+ if scratchReader != nil{try? engine.start()}
+ }
+ if let previous=scratchPhase,hypot(x,y)>4{
+ let delta=atan2(sin(a-previous),cos(a-previous))
+ scratchPhase=a
+ discAngle+=delta*180/Double.pi
+ let seconds=delta*1.8/(2*Double.pi)
+ at=min(duration,max(0,at+seconds))
+ if zoom>1 && (at/duration<offset || at/duration>offset+1/zoom){offset=max(0,min(1-1/zoom,at/duration-0.5/zoom))}
+ let now=ProcessInfo.processInfo.systemUptime
+ let elapsed=max(0.003,now-turnTime);turnTime=now
+ if !ended,abs(seconds)>0.0001,now-grainTime>=0.043,engine.isRunning,let reader=scratchReader,
+ let buffer=Self.grain(reader,at:at,velocity:seconds/elapsed){
+ grainTime=now;node.scheduleBuffer(buffer,at:nil,options:.interrupts)
+ if !node.isPlaying{node.play()}
+ }
+ }
+ if ended{
+ let resume=resumeDisc
+ halt()
+ if resume{begin()}
+ }
+ }
+ // MARK: two ways to play slowly
+ // Up to 40 % speed the sound can come from SlowHD, rendered ahead of time by a thread of its own. Everything else, and every
+ // moment in which SlowHD is not ready, comes from the system's time-pitch unit. route() compares what should be playing with
+ // what is, and may be called at any time.
+ static let fineTop=40
+ @Published private(set) var fineLive=false
+ var fineSuits:Bool{studio && speed<=Player.fineTop && song != nil}
+ private func fits(_ k:SlowStream.Key)->Bool{k.rate==Double(speed)/100 && k.steps==semitones}
+ private var song:Song?
+ private let voices=[SlowVoice(),SlowVoice()]
+ private var live:SlowVoice?           // heard now, unless the system unit is
+ private var onNode=false              // the system unit is heard
+ private var standby:SlowStream?,waiting=0 // rendered ahead while paused
+ private var next:SlowStream?,need=0.0,due=0.0,asked=0.0
+ private var strikes=0                 // times SlowHD could not keep up since playing began
+ var drag=0.0{didSet{live?.stream?.drag=drag;next?.drag=drag}} // tests: pretend the computer is this slow (seconds per second of sound)
+ var fineTrying:Bool{next != nil}
+ var fineGaps:Int{voices.reduce(0){$0+$1.gaps}}
+ // Only the offline comparison harness can bypass Slow HD.
+ #if SLOW_HD_TEST
+ private var fine=true
+ func toggleFine(){
+ fine.toggle();strikes=0
+ if isPlaying{route()}else{readyFine()}
+ }
+ #else
+ private let fine=true
+ #endif
+ private var useFine:Bool{fine && fineSuits && strikes<3}
+ /// While nothing is playing, renders the first seconds from the pin, so that pressing play is answered at once.
+ private func readyFine(){
+ waiting+=1;let id=waiting
+ DispatchQueue.main.asyncAfter(deadline:.now()+0.12){[weak self] in // not for every step of a drag
+ guard let self,id==self.waiting,!self.isPlaying,self.scratchPhase==nil,self.at<self.duration-0.05 else{return}
+ guard self.useFine,let song=self.song,let key=self.fineKey(self.at) else{self.standby?.cancel();self.standby=nil;return}
+ if self.standby?.key != key{self.standby?.cancel();self.standby=SlowStream(song,key,drag:self.drag)}
+ }
+ }
+ private func fineKey(_ from:Double)->SlowStream.Key?{
+ guard let song else{return nil}
+ let hz=song.clip.hz,r=activeLoop.flatMap{from<$0.upperBound ? $0:nil}
+ let lo=Int((r?.lowerBound ?? 0)*hz),hi=min(song.clip.n,Int(((r?.upperBound ?? duration)*hz).rounded()))
+ return .init(from:max(0,min(hi-1,Int(from*hz))),rate:Double(speed)/100,steps:semitones,lo:lo,hi:hi,loops:r != nil)
+ }
+ private var gain:Float{Float(volume)/100}
+ private func applyGain(){for v in voices{v.node.volume=gain};node.volume=gain}
+ private func fadeNode(in up:Bool){
+ let id=generation
+ for i in 0...4{DispatchQueue.main.asyncAfter(deadline:.now()+Double(i)*0.01){[weak self] in
+ guard let self,id==self.generation else{return}
+ if i<4{self.fader.outputVolume=Float(up ? i:2-min(2,i))/Float(up ? 3:2)}
+ if i==4 && !up{self.node.stop()}
+ }}
+ }
+ private func startNode(_ start:Double,soft:Bool){
+ guard let f=audio else{return}
+ generation+=1;node.stop()
+ pitch.reset()
+ let active=activeLoop.flatMap{start<$0.upperBound ? $0:nil}
+ let end=active?.upperBound ?? duration
+ anchor=start
+ let id=generation,hz=f.processingFormat.sampleRate
+ func enqueue(_ start:Double){
+ guard id==generation else{return}
+ let first=AVAudioFramePosition(start*hz)
+ let frames=AVAudioFrameCount(max(1,min(f.length,AVAudioFramePosition((end*hz).rounded()))-first))
+ node.scheduleSegment(f,startingFrame:first,frameCount:frames,at:nil,completionCallbackType:active == nil ? .dataPlayedBack:.dataConsumed){[weak self] _ in
+ DispatchQueue.main.async{
+ guard let self=self,id==self.generation else{return}
+ if let r=active{enqueue(r.lowerBound)}else{self.halt();self.at=0}
+ }
+ }
+ }
+ enqueue(anchor)
+ if let r=active{enqueue(r.lowerBound)}
+ fader.outputVolume=soft ? 0:1;if soft{fadeNode(in:true)}
+ node.play();onNode=true
+ }
+ /// The system unit's clock runs ahead of its sound; `early` takes that off (measured at 10, 20 and 40 % speed).
+ private func nodeTime(early:Double=0)->Double?{
+ guard onNode,let rt=node.lastRenderTime,rt.isSampleTimeValid || rt.isHostTimeValid,let t=node.playerTime(forNodeTime:rt) else{return nil}
+ let pos=max(anchor,anchor+Double(t.sampleTime)/t.sampleRate-early)
+ if let r=activeLoop,anchor<r.upperBound,pos>=r.upperBound{return r.lowerBound+(pos-r.lowerBound).truncatingRemainder(dividingBy:r.upperBound-r.lowerBound)}
+ return min(duration,pos)
+ }
+ /// The moment of the song being heard.
+ private func heard()->Double{
+ if let s=live?.stream{return min(duration,s.position)}
+ return onNode ? nodeTime(early:0.036+0.05*Double(pitch.rate)) ?? anchor:at
+ }
+ // MARK: the picture of a video
+ @Published private(set) var film:Film?
+ @Published private(set) var hasFilm=false // known before the picture is ready
+ /// The moment that will be heard in s seconds. The sound card needs a while, wireless headphones a long while.
+ private func later(_ s:Double)->Double{
+ let from=heard(),t=from+(s-engine.outputNode.presentationLatency)*Double(pitch.rate)
+ if let r=activeLoop,from<r.upperBound,t>=r.upperBound{return r.lowerBound+(t-r.lowerBound).truncatingRemainder(dividingBy:r.upperBound-r.lowerBound)}
+ return max(0,min(duration,t))
+ }
+ private var sounding:Bool{isPlaying && !holding && scratchPhase==nil && (live != nil || onNode)}
+ /// Called whenever the pin moves or playing begins or ends.
+ private func follow(){
+ guard let film else{return}
+ if sounding{film.run(Double(pitch.rate)){[weak self] in self?.later($0) ?? 0}}
+ else if !isPlaying || holding || scratchPhase != nil{film.rest(at,loose:holding || scratchPhase != nil)}
+ }
+ private func project(_ new:Film){
+ film=new
+ new.landed={[weak self,weak new] rate,aim,due in
+ guard let self,let new,self.film===new else{return}
+ if self.sounding,Double(self.pitch.rate)==rate{new.start(rate,aim,due){self.later($0)}}else{self.follow()}
+ }
+ follow()
+ }
+ /// Has SlowHD start rendering, from the moment that will be heard `lead` seconds from now.
+ private func request(need:Double,lead:Double=0){
+ guard let song else{return}
+ next?.cancel();next=nil
+ let now=heard();var from=now+lead*Double(speed)/100
+ if let r=activeLoop,now<r.upperBound{if from>=r.upperBound{from=r.lowerBound+(from-r.lowerBound).truncatingRemainder(dividingBy:r.upperBound-r.lowerBound)}}
+ else if lead>0,from>=duration-0.05{return}
+ guard let key=fineKey(from) else{return}
+ self.need=need;asked=ProcessInfo.processInfo.systemUptime;due=asked+(lead>0 ? lead+0.03:0)
+ if let s=standby,s.key==key{standby=nil;next=s;handOver();return}
+ standby?.cancel();standby=nil
+ next=SlowStream(song,key,need:need,drag:drag){[weak self] in self?.handOver()}
+ }
+ /// Puts the waiting stream on once enough of it is ready.
+ private func handOver(){
+ guard isPlaying,let s=next else{return}
+ let now=ProcessInfo.processInfo.systemUptime,silent=live==nil && !onNode
+ guard now>=due else{return}
+ let pos=silent ? at:heard(),have=s.ahead(pos)
+ if have>=need || (s.complete && have>0),let v=voices.first(where:{$0.idle}){
+ next=nil;s.skip(to:pos)
+ if let old=live{if let o=old.stream{s.align(with:o)};old.close()}
+ if onNode{generation+=1;onNode=false;fadeNode(in:false)}
+ v.play(s,fade:silent ? 0.002:0.03);live=v;fineLive=true
+ }else if silent{
+ if now-asked>0.22{startNode(at,soft:false);need=1.5} // taking too long: begin with the system unit
+ }else if s.complete || now>(due>asked ? due+1:asked+6){ // too late or still too slow
+ next=nil;s.cancel();if !s.complete{strikes+=1}
+ }else{s.skip(to:pos)}
+ }
+ private func route(){
+ guard isPlaying else{return}
+ if useFine{
+ if let s=live?.stream,fits(s.key){if let n=next,!fits(n.key){n.cancel();next=nil}}
+ else if let n=next{if !fits(n.key),ProcessInfo.processInfo.systemUptime-asked>0.3{request(need:0.12)}} // while the knob turns, finish what was begun
+ else if onNode && strikes>0{request(need:2,lead:4)}
+ else{request(need:0.12)}
+ }else{
+ next?.cancel();next=nil
+ if !onNode{let pos=heard(),was=live != nil;live?.close();live=nil;fineLive=false;startNode(pos,soft:was)}
+ }
+ }
+ /// Headphones in or out: the system has stopped the engine. Connect to the new device and carry on from the same place.
+ private func deviceChanged(){
+ guard !engine.isRunning else{return}
+ let playing=isPlaying
+ if playing{halt()}
+ engine.connect(engine.mainMixerNode,to:engine.outputNode,format:nil)
+ if playing{resume(6)}
+ }
+ private func resume(_ tries:Int){
+ begin()
+ guard !isPlaying,tries>0 else{return}
+ let id=ticket,pin=at
+ DispatchQueue.main.asyncAfter(deadline:.now()+0.25){[weak self] in // a new device may need a moment
+ guard let self,id==self.ticket,!self.isPlaying,self.at==pin else{return}
+ self.resume(tries-1)
+ }
+ }
+ func begin(){
+ guard audio != nil,duration>0 else{return}
+ halt()
+ if at>=duration-0.00005{at=0}
+ do{try engine.start()}catch{problem="Audio device unavailable";return}
+ if !problem.isEmpty{problem=""}
+ settling?.invalidate();settling=nil
+ rotationTime=ProcessInfo.processInfo.systemUptime
+ strikes=0;isPlaying=true;used=true
+ if useFine{fader.outputVolume=0} // its volume glides, so it must be down before it is needed
+ route()
+ let t=Timer(timeInterval:1/40,repeats:true){[weak self] _ in self?.tick()}
+ RunLoop.main.add(t,forMode:.common);timer=t
+ }
+ /// The window is on its way between small and full screen: play on, but do not make it draw.
+ var unseen=false
+ func tick(){
+ guard isPlaying else{return}
+ if onNode{guard let t=nodeTime() else{return};if !holding && !unseen{at=t}}
+ else if let s=live?.stream{
+ let pos=min(duration,s.position)
+ if !holding && !unseen{at=pos}
+ if s.finished{halt();at=0;return}
+ // Running low: let the system unit take over before the sound stops, and try again further on.
+ if !s.complete,s.buffered<(s.deep ? 0.2:0.06){
+ strikes+=1;next?.cancel();next=nil
+ live?.close();live=nil;fineLive=false;startNode(pos,soft:true)
+ }
+ }
+ if unseen{follow()}else{advanceMotion()}
+ handOver();route()
+ if zoom>1 && !holding && duration>0 && (at/duration<offset || at/duration>offset+1/zoom){offset=min(1-1/zoom,max(0,at/duration-0.1/zoom))}
+ }
+ private final class Trace {
+ let samples:[Float]
+ init(_ samples:[Float]){self.samples=samples}
+ }
+ private static let traces:NSCache<NSString,Trace>={
+ let c=NSCache<NSString,Trace>();c.totalCostLimit=32*1024*1024;c.countLimit=128;return c
+ }()
+ private static let prep=DispatchQueue(label:"Turnaround.waveform",qos:.utility)
+ private static func traceID(_ url:URL)->NSString{
+ let info=try? url.resourceValues(forKeys:[.fileSizeKey,.contentModificationDateKey])
+ let size=info?.fileSize ?? 0,date=info?.contentModificationDate?.timeIntervalSince1970 ?? 0
+ return "\(url.path)#\(size)#\(date)" as NSString
+ }
+ static func warm(_ urls:[URL]){
+ prep.async{
+ for url in urls.prefix(8){
+ let key=traceID(url)
+ if traces.object(forKey:key) != nil{continue}
+ let samples=waveform(url)
+ if !samples.isEmpty{traces.setObject(Trace(samples),forKey:key,cost:samples.count*4)}
+ }
+ }
+ }
+ static func waveform(_ url:URL)->[Float]{
+ guard let file=try? AVAudioFile(forReading:url),file.length>0,
+ let buf=AVAudioPCMBuffer(pcmFormat:file.processingFormat,frameCapacity:16384) else{return []}
+ let n=65536
+ var out=[Float](repeating:0,count:n),base=0
+ let length=Int(file.length)
+ while base<length{
+ do{try file.read(into:buf)}catch{break}
+ guard buf.frameLength>0,let channels=buf.floatChannelData else{break}
+ for c in 0..<Int(buf.format.channelCount){
+ let samples=channels[c]
+ for i in 0..<Int(buf.frameLength){
+ let k=min(n-1,(base+i)*n/length)
+ out[k]=max(out[k],abs(samples[i]))
+ }
+ }
+ base+=Int(buf.frameLength)
+ }
+ let peak=max(0.000001,out.max() ?? 1)
+ return out.map{sqrt($0/peak)}
+ }
+
+ var ticket=UUID()
+ let trackChanged=PassthroughSubject<UUID,Never>()
+ let artworkReady=PassthroughSubject<UUID,Never>()
+ private(set) var artworkTicket:UUID?
+ init(){
+ engine.attach(node);engine.attach(pitch);engine.attach(fader);for v in voices{engine.attach(v.node)}
+ let settings=UserDefaults.standard
+ if let v=settings.object(forKey:"gainPercent") as? Int{setVolume(v)}
+ NotificationCenter.default.addObserver(forName:.AVAudioEngineConfigurationChange,object:engine,queue:nil){[weak self] _ in DispatchQueue.main.async{self?.deviceChanged()}} // never wait for the main thread here
+ let t=Timer(timeInterval:3,repeats:true){[weak self] _ in self?.remember()};t.tolerance=1
+ RunLoop.main.add(t,forMode:.common)
+ Player.adoptOldRecord()
+ if let path=settings.string(forKey:"practiceFile"),Player.accepts(URL(fileURLWithPath:path)){loadFile(URL(fileURLWithPath:path),autoplay:false)}
+ else if let name=settings.string(forKey:"recent"){
+ if name.contains("/"){load(name)}
+ else if let groups=try? fm.contentsOfDirectory(at:folder,includingPropertiesForKeys:nil,options:.skipsHiddenFiles){
+ for group in groups where fm.fileExists(atPath:group.appendingPathComponent(name).path){
+ load(group.lastPathComponent+"/"+name);break
+ }
+ }
+ }
+ }
+ func load(_ name:String,autoplay:Bool=false){
+ let url=folder.appendingPathComponent(name).standardizedFileURL.resolvingSymlinksInPath()
+ guard url.deletingLastPathComponent().deletingLastPathComponent().path==folder.resolvingSymlinksInPath().path, fm.fileExists(atPath:url.path) else{return}
+ loadFile(url,autoplay:autoplay,recent:name)
+ }
+ static func still(_ url:URL)->Data{
+ let p=Process(),pipe=Pipe()
+ p.executableURL=runtime;p.arguments=["-I",Bundle.main.path(forResource:"library",ofType:"py")!,"--still",url.path]
+ p.standardOutput=pipe;p.standardError=FileHandle.nullDevice
+ do{try p.run()}catch{return Data()}
+ let data=pipe.fileHandleForReading.readDataToEndOfFile();p.waitUntilExit();return data
+ }
+ static let formats="mp3 wav wave aif aiff aifc flac m4a m4b aac alac ogg oga opus weba webm caf au snd wma ape wv ac3 eac3 dts dsf dff amr mka mp2 mp4 mov m4v mkv 3gp tak tta mpga mpc speex spx".split(separator:" ")
+ static func accepts(_ url:URL)->Bool{
+ guard url.isFileURL, (try? url.resourceValues(forKeys:[.isRegularFileKey]).isRegularFile)==true else{return false}
+ return formats.contains(Substring(url.pathExtension.lowercased())) || (try? url.resourceValues(forKeys:[.contentTypeKey]).contentType?.conforms(to:.audio))==true
+ }
+ func loadFile(_ url:URL,autoplay:Bool=true,recent:String?=nil){
+ guard recent != nil || Player.accepts(url) else{return}
+ if file==url && audio != nil{if autoplay && !isPlaying{toggle()};return}
+ dispose();used=false;replayPoint=0;zoom=1;offset=0;duration=0;at=0;region=nil;sourceKey=nil;transpose(0)
+ let key=Player.traceID(url)
+ let hit=Player.traces.object(forKey:key)
+ if let hit{replaceTrace(hit.samples)}
+ file=url;readMarks();problem=""
+ if let recent{UserDefaults.standard.set(recent,forKey:"recent")}
+ let token=UUID();ticket=token;trackChanged.send(token)
+ let mayFilm=Film.formats.contains(url.pathExtension.lowercased())
+ if mayFilm{
+ DispatchQueue.global(qos:.userInitiated).async{
+ let moving=Film.has(url)
+ DispatchQueue.main.async{if token==self.ticket{self.hasFilm=moving}}
+ guard moving else{return}
+ let wanted=Wanted(self,token)
+ Task.detached(priority:.userInitiated){
+ let film=await Film.open(url,wanted:{wanted.still})
+ await MainActor.run{if let film{if token==self.ticket{self.project(film)}else{film.close()}}}
+ }
+ }
+ }else{hasFilm=false}
+ DispatchQueue.global(qos:.userInitiated).async{
+ func extract(_ args:[String])->Data{
+ let p=Process(),pipe=Pipe()
+ p.executableURL=URL(fileURLWithPath:"/opt/homebrew/bin/ffmpeg")
+ p.arguments=["-nostdin","-v","error","-protocol_whitelist","file,pipe","-i",url.path]+args+["pipe:1"]
+ p.standardOutput=pipe;p.standardError=FileHandle.nullDevice
+ do{try p.run()}catch{return Data()}
+ let data=pipe.fileHandleForReading.readDataToEndOfFile();p.waitUntilExit();return data
+ }
+ DispatchQueue.global(qos:.userInitiated).async{
+ // a video is best shown by a frame from inside it: the same one as in the library
+ let bytes=mayFilm ? Player.still(url):extract(["-map","0:v:0","-frames:v","1","-vf","scale=480:-1","-f","image2pipe","-c:v","png"])
+ DispatchQueue.main.async{if token==self.ticket{self.image=NSImage(data:bytes);self.artworkTicket=token;self.artworkReady.send(token)}}
+ }
+ var src=url
+ var af=try? AVAudioFile(forReading:url)
+ if af==nil || af?.length==0 || (af?.processingFormat.channelCount ?? 0)>2 {
+ af=nil
+ src=fm.temporaryDirectory.appendingPathComponent("Turnaround-"+UUID().uuidString+".caf")
+ let p=Process()
+ p.executableURL=URL(fileURLWithPath:"/opt/homebrew/bin/ffmpeg")
+ p.arguments=["-nostdin","-v","error","-protocol_whitelist","file,pipe","-i",url.path,"-map","0:a:0","-vn","-ac","2","-c:a","pcm_f32le",src.path]
+ do{try p.run();p.waitUntilExit();if p.terminationStatus==0{af=try? AVAudioFile(forReading:src)}}catch{}
+ }
+ let input=src,decoded=af
+ let hz=af?.processingFormat.sampleRate ?? 0,slow=hz==44100 || hz==48000 ? Song(src,.player):nil // the rates it was tuned at
+ DispatchQueue.main.async{
+ guard token==self.ticket,let f=decoded,f.length>0 else{
+ if input != url{try? fm.removeItem(at:input)}
+ if token==self.ticket{self.peaks=[];self.outgoing=[];self.handoff=1;self.problem="Can’t play this file"};return
+ }
+ if input != url{self.temporary=input}
+ self.audio=f;self.duration=Double(f.length)/f.processingFormat.sampleRate
+ self.engine.connect(self.node,to:self.pitch,format:f.processingFormat)
+ self.engine.connect(self.pitch,to:self.fader,format:f.processingFormat)
+ self.engine.connect(self.fader,to:self.engine.mainMixerNode,format:f.processingFormat)
+ self.song=slow
+ if let stereo=AVAudioFormat(standardFormatWithSampleRate:f.processingFormat.sampleRate,channels:2){for v in self.voices{self.engine.connect(v.node,to:self.engine.mainMixerNode,format:stereo)}}
+ self.recall();self.replayPoint=self.at
+ if autoplay{self.begin()}else{self.readyFine()}
+ }
+ guard hit==nil,decoded != nil else{return}
+ let waveform=Player.waveform(input)
+ if !waveform.isEmpty{Player.traces.setObject(Trace(waveform),forKey:key,cost:waveform.count*4)}
+ DispatchQueue.main.async{if token==self.ticket{self.replaceTrace(waveform)}}
+ }
+ }
+}
+let accents:[Color]=[Color(hex:0x63ebb2),Color(hex:0xffb366),Color(hex:0xa33823),Color(hex:0xd7bbff),Color(hex:0x84d9ff),Color(hex:0xeaff59)]
+extension Color{
+ init(hex:Int){self.init(red:Double((hex>>16)&255)/255,green:Double((hex>>8)&255)/255,blue:Double(hex&255)/255)}
+}
+struct TrimZones:Equatable {
+ let left:CGFloat,right:CGFloat,width:CGFloat
+ func hit(_ pt:CGPoint)->Int?{
+ let limit:CGFloat=pt.y<15 ? 15:6
+ let a=(0...width).contains(left) ? abs(pt.x-left):CGFloat.infinity
+ let b=(0...width).contains(right) ? abs(pt.x-right):CGFloat.infinity
+ return min(a,b)<=limit ? (a<=b ? 0:1):nil
+ }
+ func resized(_ range:ClosedRange<Double>,side:Int,delta:CGFloat,duration:Double)->ClosedRange<Double>{
+ let gap=min(0.1,range.upperBound-range.lowerBound)
+ if side==0{return max(0,min(range.upperBound-gap,range.lowerBound+delta))...range.upperBound}
+ return range.lowerBound...min(duration,max(range.lowerBound+gap,range.upperBound+delta))
+ }
+}
+struct PointerSurface:NSViewRepresentable {
+ var zones:TrimZones?=nil
+ var scaling:((Double,Double)->Void)?=nil
+ let handle:(CGPoint,CGPoint,Bool,Int)->Void
+ class Surface:NSView {
+ var zones:TrimZones?{didSet{if oldValue != zones{window?.invalidateCursorRects(for:self)}}}
+ override func resetCursorRects(){
+ super.resetCursorRects()
+ guard let zones else{return}
+ for x in [zones.left,zones.right] where x>=0 && x<=bounds.width{
+ for (radius,h) in [(CGFloat(6),bounds.height),(15,15)]{
+ addCursorRect(bounds.intersection(CGRect(x:x-radius,y:0,width:2*radius,height:h)),cursor:.resizeLeftRight)
+ }
+ }
+ }
+ var scaling:((Double,Double)->Void)?
+ override func magnify(with event:NSEvent){
+ let pt=convert(event.locationInWindow,from:nil)
+ scaling?(max(0.1,1+event.magnification),min(1,max(0,pt.x/max(1,bounds.width))))
+ }
+ var send:((CGPoint,CGPoint,Bool,Int)->Void)?
+ var origin=CGPoint.zero
+ var clicks=1
+ override var isFlipped:Bool{true}
+ override func acceptsFirstMouse(for event:NSEvent?)->Bool{true}
+ override func mouseDown(with e:NSEvent){
+ window?.makeFirstResponder(nil);origin=convert(e.locationInWindow,from:nil);clicks=e.clickCount
+ send?(origin,origin,false,clicks)
+ }
+ override func mouseDragged(with e:NSEvent){send?(origin,convert(e.locationInWindow,from:nil),false,clicks)}
+ override func mouseUp(with e:NSEvent){send?(origin,convert(e.locationInWindow,from:nil),true,clicks)}
+ }
+ func makeNSView(context:Context)->Surface{let v=Surface();v.scaling=scaling;v.zones=zones;v.send=handle;return v}
+ func updateNSView(_ v:Surface,context:Context){v.scaling=scaling;v.zones=zones;v.send=handle}
+}
+struct Wave:View,Animatable{
+ // Interpolate the two endpoints together so the pin stays at the same screen x.
+ var start:Double
+ var span:Double
+ var animatableData:AnimatablePair<Double,Double>{
+ get{.init(start,span)}
+ set{
+ span=min(1,max(1.0/64,newValue.second))
+ start=min(1-span,max(0,newValue.first))
+ }
+ }
+ var expansion:CGFloat=1
+ @ObservedObject var p:Player
+ let ink:Color
+ @State var edge:Int?
+ @State private var hoverX:CGFloat?
+ @State private var hoverEdge:Int?
+ @Environment(\.accessibilityReduceMotion) private var reduceMotion
+ @State var draft:ClosedRange<Double>?
+ @State var scrub=false
+ @State var tracking=false
+ let amber=Color(hex:0xffb26b)
+ var body:some View{
+ GeometryReader{box in
+ let w=max(1,box.size.width),d=max(0.00001,p.duration)*span,begin=start*p.duration
+ let plot=Canvas{ctx,size in
+ let h=size.height,mid=h/2
+ let head=w*(p.at-begin)/d
+ var grid=Path()
+ let level=log2(1/span)
+ let ticks=40*pow(2.0,floor(level))
+ var minor=Path()
+ for i in Int(floor(start*ticks))...Int(ceil((start+span)*ticks)){
+ let x=(Double(i)/ticks-start)*w/span
+ let line=CGRect(x:x,y:0,width:0.6,height:h)
+ if i.isMultiple(of:2){grid.move(to:line.origin);grid.addLine(to:CGPoint(x:x,y:h))}
+ else{minor.addRect(line)}
+ }
+ ctx.fill(minor,with:.color(ink.opacity(0.11*(level-floor(level)))))
+ for i in 1..<4{let y=h*Double(i)/4;grid.move(to:CGPoint(x:0,y:y));grid.addLine(to:CGPoint(x:w,y:y))}
+ ctx.stroke(grid,with:.color(ink.opacity(0.11)),lineWidth:0.6)
+ let r=draft ?? p.shownRange
+ if let r=r{
+ let a=w*(r.lowerBound-begin)/d,b=w*(r.upperBound-begin)/d
+ let selection=Path(CGRect(x:a,y:3,width:b-a,height:h-6))
+ ctx.fill(selection,with:.color(amber.opacity(0.12)))
+ ctx.stroke(selection,with:.color(amber),lineWidth:1.2)
+ }
+ let bars=Int(w*1.5),n=p.peaks.count
+ var played=Path(),remaining=Path(),loopBars=Path()
+ if n>0{
+ for i in 0..<bars{
+ let x=Double(i)*w/Double(bars)
+ let index=min(n-1,Int((start+Double(i)/Double(bars)*span)*Double(n)))
+ let end=min(n,max(index+1,Int((start+Double(i+1)/Double(bars)*span)*Double(n))))
+ var peak=p.peaks[index..<end].max() ?? 0
+ let oldCount=p.outgoing.count
+ if oldCount>0{
+ let f=min(1,max(0,(p.handoff*1.22-x/w)/0.22))
+ if f<1{
+ let a=min(oldCount-1,index*oldCount/n)
+ let b=min(oldCount,max(a+1,end*oldCount/n))
+ let old=p.outgoing[a..<b].max() ?? 0
+ peak=old+(peak-old)*Float(f*f*(3-2*f))
+ }
+ }
+ let height=max(0.6,Double(peak)*(mid-7))
+ let bar=CGRect(x:x,y:mid-height,width:0.57,height:height*2)
+ if r?.contains(begin+x*d/w)==true{loopBars.addRect(bar)}
+ else if x<head{played.addRect(bar)}else{remaining.addRect(bar)}
+ }
+ ctx.fill(played,with:.color(ink))
+ ctx.fill(remaining,with:.color(ink.opacity(0.6)))
+ ctx.fill(loopBars,with:.color(amber))
+ }
+ guard head >= -0.1 && head<=w+0.1 else{return}
+ let x=min(w-2,max(2,head))
+ ctx.fill(Path(CGRect(x:x-0.8,y:1,width:1.6,height:h-2)),with:.color(.white))
+ let pin=min(w-5,max(5,x))
+ var flag=Path();flag.move(to:CGPoint(x:pin-5,y:0));flag.addLine(to:CGPoint(x:pin+5,y:0));flag.addLine(to:CGPoint(x:pin+5,y:7));flag.addLine(to:CGPoint(x:x,y:12));flag.addLine(to:CGPoint(x:pin-5,y:7));flag.closeSubpath()
+ ctx.fill(flag,with:.color(.white))
+ }.background(Color.black.opacity(0.36)).contentShape(Rectangle())
+ let selectionRange=draft ?? p.shownRange
+ let height=max(1,box.size.height-(38*expansion))
+ let zones=selectionRange.map{TrimZones(left:($0.lowerBound-begin)*w/d,right:($0.upperBound-begin)*w/d,width:w)}
+ let active=edge ?? hoverEdge
+ ZStack(alignment:.topLeading){
+ plot.frame(width:w,height:height).part("plot").offset(y:14*expansion)
+ if let r=selectionRange, expansion>0.01 {
+ let lo=w*(r.lowerBound-begin)/d,hi=w*(r.upperBound-begin)/d
+ let left=max(0,lo),right=min(w,hi)
+ if right >= left{
+ LoopCaption(p:p,range:r,left:left,right:right,width:w,ink:amber,editing:draft != nil)
+ .frame(width:w,height:24).offset(y:height+14*expansion).opacity(expansion)
+ }
+ ForEach(0..<2,id:\.self){side in
+ let x=side==0 ? lo:hi
+ if x>=0 && x<=w{
+ let shift=hi-lo<20 ? (side==0 ? -7.0:7.0):0.0
+ Path{t in
+ t.move(to:CGPoint(x:x+shift-6,y:2));t.addLine(to:CGPoint(x:x+shift+6,y:2));t.addLine(to:CGPoint(x:x,y:14));t.closeSubpath()
+ }.fill(active==side ? .white:amber).allowsHitTesting(false)
+ Group{
+ Rectangle().fill(amber.opacity(0.22)).frame(width:9,height:max(0,height-6)).offset(x:x-4.5,y:17).allowsHitTesting(false).opacity(active==side ? 1:0).animation(reduceMotion ? nil:.easeOut(duration:0.14),value:active==side)
+ Rectangle().fill(Color.white).frame(width:1.6,height:max(0,height-6)).offset(x:x-0.8,y:17).allowsHitTesting(false).opacity(active==side ? 1:0).animation(reduceMotion ? nil:.easeOut(duration:0.14),value:active==side)
+ }
+ }
+ }
+ }
+ PointerSurface(zones:zones,scaling:{factor,fraction in p.scale(factor,fraction)}){origin,pos,ended,_ in
+ guard p.duration>0 else{return}
+ if !tracking{
+ tracking=true
+ edge=zones?.hit(origin)
+ scrub = !p.studio || (origin.y<29 && abs(origin.x-w*(p.at-begin)/d)<12)
+ }
+ if let side=edge,let original=p.region,let zones{
+ let resized=zones.resized(original,side:side,delta:(pos.x-origin.x)*d/w,duration:p.duration)
+ if ended{
+ if abs(pos.x-origin.x)>0.1{p.resize(resized)}
+ draft=nil;edge=nil;tracking=false;scrub=false;hoverEdge=nil
+ }else{draft=resized}
+ return
+ }
+ if p.studio && origin.y<14{tracking=false;return}
+ let a=begin+max(0,min(d,origin.x*d/w)),b=begin+max(0,min(d,pos.x*d/w))
+ if ended{
+ if !scrub && abs(pos.x-origin.x)>2 && abs(a-b)>=0.1{p.loop(a,b)}else{p.seek(b)}
+ tracking=false;draft=nil;scrub=false
+ }else if scrub{p.hold(b)}
+ else if abs(pos.x-origin.x)>2{draft=min(a,b)...max(a,b)}
+ }
+ .frame(width:w,height:height+(14*expansion))
+ .onContinuousHover{phase in
+ switch phase{
+ case .active(let pt):hoverEdge=zones?.hit(pt);hoverX=pt.x
+ case .ended:hoverEdge=nil;hoverX=nil
+ }
+ }
+ .help(hoverEdge != nil ? "Drag to move the edge of the loop":p.studio ? "Pinch to zoom · Click to move the playhead · Drag to select a loop":"Click or drag to move the playhead")
+ if let hoverX,p.duration>0,!tracking,hoverEdge==nil{
+ let ms=Int((1000*min(p.duration,begin+max(0,min(1,hoverX/w))*d)).rounded())
+ Group{
+ Rectangle().fill(ivory.opacity(0.65)).frame(width:1,height:height).position(x:hoverX,y:height/2+(p.studio ? 14:0))
+ Text(String(format:"%d:%02d.%03d",ms/60000,(ms/1000)%60,ms%1000))
+ .font(.system(size:11,weight:.semibold,design:.monospaced)).foregroundStyle(ivory)
+ .padding(.horizontal,7).padding(.vertical,4).background(.black.opacity(0.9),in:RoundedRectangle(cornerRadius:4))
+ .position(x:min(w-42,max(42,hoverX)),y:p.studio ? 32:14)
+ }.allowsHitTesting(false)
+ }
+ if !p.marks.isEmpty && p.duration>0{
+ TapeLayer(player:p,width:w,top:14*expansion,bottom:height+(14*expansion),begin:begin,span:d)
+ }
+ }.frame(width:w,height:box.size.height,alignment:.topLeading).clipped()
+
+ }
+ }
+}
+extension Player{
+ var parts:[String]{
+ let stem=file?.deletingPathExtension().lastPathComponent ?? ""
+ if stem.hasSuffix("] - audio") || stem.hasSuffix("] - video"){
+ let name=String(stem.dropLast(9)).components(separatedBy:" [").dropLast().joined(separator:" [")
+ let artist=file?.deletingLastPathComponent().lastPathComponent.components(separatedBy:" + ").last ?? "YouTube"
+ return [artist,name]
+ }
+ return stem.components(separatedBy:" - ")
+ }
+ var title:String{file==nil ? "No song yet" : parts.count>1 ? parts.dropFirst().joined(separator:" - ") : parts[0]}
+ var artist:String{parts.count>1 ? parts[0] : "Local file"}
+}
+struct Deck:View {
+ @Environment(\.caseID) private var skin
+ private var ivory:Color{CaseStyle(skin).text}
+ private var fire:Color{CaseStyle(skin).glow}
+ @Environment(\.accessibilityReduceMotion) private var reduced
+ @ObservedObject var player:Player
+ let style:Int
+ let wide:Bool
+ var phase:CGFloat=1
+ var available:CGFloat=1400
+ var bankWidth:CGFloat{560+12+265}
+ var bankScale:CGFloat{min(1,max(0.25,(available-265)/bankWidth))}
+ var reveal:CGFloat{min(1,max(0,(phase-0.18)/0.82))}
+
+ @AppStorage("noir") var noir=true
+ var tint:Color{ivory}
+ var title:String{player.title}
+ var artist:String{player.problem.isEmpty ? player.artist:player.problem}
+ var format:String{player.file?.pathExtension.uppercased() ?? ""}
+ func clock(_ sec:Double)->String{String(format:"%d:%02d",Int(sec)/60,Int(sec)%60)}
+ var body:some View{
+ VStack(spacing:10){
+ HStack(spacing:12*reveal){
+ HStack(spacing:12){
+ Vinyl(artwork:player.image,wide:wide,angle:player.discAngle,phase:phase)
+ .overlay{
+ GeometryReader{box in
+ PointerSurface{_,pos,end,_ in player.scratch(pos,side:box.size.width,ended:end)}
+ .help("Drag the record to scratch")
+ }
+ }
+ .anchorPreference(key:DiscAnchor.self,value:.bounds){$0}.part("record")
+ .animation(reduced ? nil:.easeInOut(duration:0.26),value:player.image)
+ VStack(alignment:.leading,spacing:4){
+ HStack{Circle().fill(fire).frame(width:5,height:5).shadow(color:fire,radius:3);Text(format).font(.system(size:10,weight:.bold,design:.monospaced)).tracking(1.5).foregroundStyle(fire)}.part("kind")
+ Text(title).contentTransition(.opacity).animation(reduced ? nil:.easeInOut(duration:0.22),value:title).font(.system(size:17+4*phase,weight:.semibold)).foregroundStyle(ivory).lineLimit(1).help(title).part("title")
+ Text(artist).contentTransition(.opacity).animation(reduced ? nil:.easeInOut(duration:0.22),value:artist).foregroundStyle(.white.opacity(0.72)).font(.system(size:12)).lineLimit(1).help(artist).part("artist")
+ }.frame(maxWidth:.infinity,alignment:.leading)
+ if phase<0.3{
+ HStack(spacing:12){MiniGain(p:player).part("gain");transportKeys(false)}
+ .fixedSize().opacity(Double(max(0,1-phase*4))).frame(width:CGFloat(138)*(CGFloat(1)-phase/CGFloat(0.3))).clipped()
+ }
+ }.padding(.horizontal,12).frame(height:86+20*phase).glassPanel().part("display")
+ if reveal>0{
+ HStack(spacing:12){
+ FaderBank(p:player).fixedSize().part("mixer")
+ Dial(p:player,wide:true).fixedSize().part("dial")
+ }.fixedSize().scaleEffect(bankScale,anchor:.trailing)
+ .frame(width:bankWidth*bankScale*reveal,alignment:.trailing).clipped().opacity(reveal)
+ .allowsHitTesting(phase>=0.999)
+ }
+ }
+ Wave(start:player.offset,span:1/player.zoom,expansion:phase,p:player,ink:ivory).frame(minHeight:66,maxHeight:.infinity).padding(.horizontal,8).padding(.vertical,6*(1-phase)).glassPanel().part("wave")
+ if wide{
+ let opening:CGFloat=min(1,phase*2),lift:CGFloat=opening*10-10
+ transport.fixedSize(horizontal:false,vertical:true)
+ .frame(height:70*opening).opacity(Double(max(0,phase*2-1)))
+ .padding(.top,lift).allowsHitTesting(phase>=0.999)
+ }
+ }.padding(12)
+ }
+ func transportKeys(_ wide:Bool)->some View{
+ VStack(spacing:5){
+ HStack(spacing:18){
+ if wide{Button{player.seek(player.at-5)}label:{Image(systemName:"gobackward.5")}.buttonStyle(TransportKey()).help("Back 5 seconds").part("back")}
+ Button{player.toggle()}label:{Image(systemName:player.isPlaying ? "pause.fill":"play.fill").contentTransition(.symbolEffect(.replace)).animation(reduced ? nil:.easeOut(duration:0.14),value:player.isPlaying)}.buttonStyle(TransportKey(keyDown:player.spaceDown)).accessibilityLabel(player.isPlaying ? "Pause":"Play").disabled(player.duration==0).part("play")
+ if wide{Button{player.seek(player.at+5)}label:{Image(systemName:"goforward.5")}.buttonStyle(TransportKey()).help("Forward 5 seconds").part("forward")}
+ }
+ Text(clock(player.at)+" / "+clock(player.duration)).font(.system(size:12,weight:.medium,design:.monospaced)).foregroundStyle(fire).padding(.horizontal,8).padding(.vertical,3).glassPanel(3).part("time")
+ }
+ }
+ var transport:some View{
+ ZStack{
+ HStack{
+ Text("ZOOM").tracking(2).engraved().part("zoomword")
+ HStack(spacing:14){
+ Button{player.zoomAtPin(0.5)}label:{Image(systemName:"minus.magnifyingglass")}
+ Button{player.zoomAtPin(1/player.zoom)}label:{Text(String(format:"%.1f×",player.zoom)).monospacedDigit()}.help("Reset zoom")
+ Button{player.zoomAtPin(2)}label:{Image(systemName:"plus.magnifyingglass")}
+ }.buttonStyle(.plain).foregroundStyle(ivory).padding(10).glassPanel().part("zoom")
+ Spacer()
+ HStack(spacing:0){
+ Button{player.toggleLoop()}label:{
+ HStack(spacing:7){Image(systemName:"repeat");Text("LOOP").tracking(1.2)}
+ .foregroundStyle(player.region==nil ? ivory:fire).padding(.horizontal,10).frame(height:36).contentShape(Rectangle())
+ }.buttonStyle(.plain).help(player.region==nil ? "Loop from the playhead  (L)":"Clear the loop  (L)").accessibilityLabel(player.region==nil ? "Loop "+player.secondsText:"Clear the loop").disabled(player.duration==0)
+ Rectangle().fill(ivory.opacity(0.22)).frame(width:1,height:19)
+ LoopLength(p:player)
+ }.glassPanel().part("loop")
+ }.font(.system(size:12,weight:.semibold,design:.monospaced)).padding(.horizontal,8)
+ transportKeys(true)
+ }
+ }
+}
+
+// Supersample at the actual Retina display sizes to keep the grooves below Nyquist.
+private enum Pressing {
+ static let small=render(78)
+ static let large=render(98)
+ static func render(_ points:Int)->NSImage{
+ let n=points*2
+ let rep=NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:n,pixelsHigh:n,bitsPerSample:8,samplesPerPixel:4,hasAlpha:true,isPlanar:false,colorSpaceName:.deviceRGB,bytesPerRow:n*4,bitsPerPixel:32)!
+ let pixels=rep.bitmapData!
+ let R=Double(points)
+ for y in 0..<n {
+ for x in 0..<n {
+ var rgb=SIMD3<Double>.zero
+ var count=0
+ for j in 0..<3 {for i in 0..<3{
+ let dx=(Double(x)+(Double(i)+0.5)/3-R)/R
+ let dy=(Double(y)+(Double(j)+0.5)/3-R)/R
+ let r=hypot(dx,dy)
+ if r>1{continue}
+ count+=1
+ let a=atan2(dy,dx),u=a+0.92
+ let d=abs(cos(u))
+ let warm=pow(d,21)*0.56+pow(d,165)*0.37+pow(d,4)*0.18
+ let side=pow(abs(sin(u+0.23)),48)*0.22
+ let spill=0.8-0.2*dy
+ let light=warm*spill+side
+ let phase=r*R*2.72+0.34*sin(45*r)+0.23*sin(89*r)
+ let cut=0.55+0.32*cos(phase)+0.13*sin(phase*2)
+ let band=1+0.14*sin(109*r)+0.07*cos(167*r)
+ var l=7+cut*12+(37+cut*88)*light*band
+ if r<0.530 || (0.638...0.661).contains(r) || (0.774...0.793).contains(r) || (0.907...0.925).contains(r) || r>0.956 {
+ l=5+light*24
+ }
+ if abs(r-0.517)<0.006 || abs(r-0.947)<0.005{l=16+light*94}
+ if r>0.970{l=6+max(0,cos((r-0.979)*168))*(30+light*103-18*dy)}
+ if r<0.477{l=6}
+ let hue=max(0,-dy)*0.12
+ rgb+=SIMD3(l*(0.96+hue),l,l*(1.07-hue))
+ }}
+ let k=(y*n+x)*4
+ for c in 0..<3{pixels[k+c]=UInt8(clamping:Int(rgb[c]/9))}
+ pixels[k+3]=UInt8(count*255/9)
+ }}
+ let image=NSImage(size:NSSize(width:points,height:points))
+ image.addRepresentation(rep);return image
+ }
+}
+func prepareStudioDisc(){_ = Pressing.large}
+struct Vinyl:View{
+ let artwork:NSImage?
+ let wide:Bool
+ let angle:Double
+ var phase:CGFloat=1
+ var size:CGFloat{wide ? 78+20*phase:78}
+ var body:some View{
+ ZStack{
+ Image(nsImage:wide ? Pressing.large:Pressing.small).resizable().interpolation(.high)
+ ZStack{
+ if let art=artwork{
+ Image(nsImage:art).resizable().interpolation(.high).scaledToFill().id(ObjectIdentifier(art)).transition(.opacity)
+ }else{
+ Color(hex:0xb13b22)
+ Image(systemName:"music.note").font(.system(size:16,weight:.black)).foregroundStyle(ivory)
+ }
+ }.frame(width:size*0.474,height:size*0.474).clipShape(Circle()).rotationEffect(.degrees(angle))
+ .overlay(Circle().strokeBorder(ivory.opacity(0.48),lineWidth:0.65))
+ .overlay(Circle().inset(by:1.5).stroke(.black.opacity(0.4),lineWidth:0.6))
+ Circle().fill(.black).frame(width:size*0.079,height:size*0.079).shadow(color:.black,radius:1,y:0.6)
+ Circle().fill(LinearGradient(colors:[.white,ivory,Color(hex:0x796b5a),ivory],startPoint:.topLeading,endPoint:.bottomTrailing)).frame(width:size*0.055,height:size*0.055)
+ }.frame(width:size,height:size).shadow(color:.black.opacity(0.9),radius:2,y:1.4)
+ }
+}
+
+struct LoopLength:View{
+ @ObservedObject var p:Player
+ @State var start:Double?
+ @State var hover=false
+ var body:some View{
+ HStack(spacing:4){
+ Text(p.secondsText).monospacedDigit()
+ Image(systemName:"chevron.up.chevron.down").font(.system(size:9,weight:.bold))
+ }.frame(width:70,height:36).foregroundStyle(hover || start != nil ? .white:fire)
+ .background(fire.opacity(hover || start != nil ? 0.18:0.04))
+ .overlay(PointerSurface{origin,pos,ended,clicks in
+ if clicks==2{if ended{start=nil;p.setSeconds(5)};return}
+ if start==nil{start=p.currentLength}
+ let diff=((origin.y-pos.y)/6).rounded()
+ if diff != 0{
+ let maxLength=max(1,ceil(p.duration-(p.activeLoop?.lowerBound ?? 0)))
+ let value=min(maxLength,max(1,(start ?? 5).rounded()+diff))
+ if ended{p.setSeconds(value)}else{p.trialSeconds=value}
+ }else{p.trialSeconds=nil}
+ if ended{start=nil}
+ })
+ .onHover{hover=$0}.onDisappear{p.trialSeconds=nil;start=nil}
+ .help("Drag up or down to set the loop length · Double-click for 5 seconds")
+ .accessibilityElement(children:.ignore).accessibilityLabel("Loop length").accessibilityValue(p.secondsText)
+ .accessibilityAdjustableAction{d in p.setSeconds(p.currentLength+(d == .increment ? 1:-1))}
+ }
+}
+
+struct LoopCaption:View{
+ @State var hover=false
+ let p:Player
+ let range:ClosedRange<Double>
+ let left:CGFloat,right:CGFloat,width:CGFloat
+ let ink:Color
+ let editing:Bool
+ static func mid(_ l:CGFloat,_ r:CGFloat,_ w:CGFloat)->CGFloat{
+ min(w-81,max(81,(l+r)/2))
+ }
+ func time(_ t:Double)->String{
+ if range.upperBound-range.lowerBound<1 {
+ let v=Int((t*10).rounded())
+ return String(format:"%d:%02d.%d",v/600,(v/10)%60,v%10)
+ }
+ return String(format:"%d:%02d",Int(t)/60,Int(t)%60)
+ }
+ var body:some View{
+ let center=Self.mid(left,right,width)
+ let a=max(54,min(left,center-27))
+ let b=min(width-54,max(right,center+27))
+ ZStack(alignment:.topLeading){
+ Path{path in
+ path.move(to:CGPoint(x:a,y:12));path.addLine(to:CGPoint(x:center-14,y:12))
+ path.move(to:CGPoint(x:center+14,y:12));path.addLine(to:CGPoint(x:b,y:12))
+ }.stroke(ink.opacity(0.75),style:StrokeStyle(lineWidth:1.2,dash:[4,3])).allowsHitTesting(false)
+ Button{p.clearLoop();hover=false}label:{
+ Image(systemName:"xmark").font(.system(size:17,weight:.bold)).foregroundStyle(hover ? Color.white:ink.opacity(0.72)).frame(width:32,height:28).background(hover ? Color.orange.opacity(0.35):Color.clear,in:Circle()).shadow(color:ink.opacity(hover ? 1:0),radius:4).contentShape(Rectangle())
+ }.buttonStyle(.plain).onHover{hover=$0}.animation(.easeOut(duration:0.12),value:hover).accessibilityLabel("Delete the loop").help("Delete the loop").allowsHitTesting(!editing).position(x:center,y:10)
+ Button{p.seek(range.lowerBound)}label:{
+ Text(time(range.lowerBound)).frame(width:50,height:22,alignment:.trailing).contentShape(Rectangle())
+ }.help("Go to the start of the loop").position(x:a-29,y:12).allowsHitTesting(!editing)
+ Text(time(range.upperBound)).frame(width:50,height:22,alignment:.leading).position(x:b+29,y:12).allowsHitTesting(false)
+ }.font(.system(size:11,weight:.semibold,design:.monospaced)).lineLimit(1).minimumScaleFactor(0.72).foregroundStyle(ink).buttonStyle(.plain)
+ }
+}
+
+struct TapeMark:Identifiable,Codable {
+ let id:UUID
+ var time:Double
+ let index:Int
+ var letter:String{
+ var n=index+1, name=""
+ while n>0{n-=1;name=String(UnicodeScalar(65+n%26)!)+name;n/=26}
+ return name
+ }
+}
+extension Player{
+ private var markKey:String?{file.map{"tapeMarks."+($0.standardizedFileURL.path)}}
+ func readMarks(){
+ guard let markKey,let data=UserDefaults.standard.data(forKey:markKey),
+ let saved=try? JSONDecoder().decode([TapeMark].self,from:data) else{marks=[];return}
+ marks=saved
+ }
+ private func saveMarks(){
+ guard let markKey else{return}
+ if marks.isEmpty{UserDefaults.standard.removeObject(forKey:markKey)}
+ else if let data=try? JSONEncoder().encode(marks){UserDefaults.standard.set(data,forKey:markKey)}
+ }
+ func addMark(){
+ guard file != nil,duration>0,!marks.contains(where:{abs($0.time-at)<0.02}) else{return}
+ let used=Set(marks.map{$0.index})
+ let index=(0...marks.count).first{!used.contains($0)} ?? marks.count
+ marks.append(TapeMark(id:UUID(),time:at,index:index));saveMarks()
+ }
+ func reviseMark(_ id:UUID,to time:Double?){
+ guard let i=marks.firstIndex(where:{$0.id==id}) else{return}
+ if let time{marks[i].time=min(duration,max(0,time))}else{marks.remove(at:i)}
+ saveMarks()
+ }
+}
+private struct TapeLayer:View{
+ @ObservedObject var player:Player
+ let width:CGFloat,top:CGFloat,bottom:CGFloat,begin:Double,span:Double
+ @State private var moving:UUID?
+ @State private var delta=0.0
+ private struct Placement:Identifiable{
+ let mark:TapeMark
+ let x:Double,y:Double
+ var id:UUID{mark.id}
+ }
+ private var placements:[Placement]{
+ var ends=Array(repeating:-30.0,count:bottom-top>100 ? 4:2)
+ var result=[Placement]()
+ for mark in player.marks.sorted(by:{$0.time<$1.time}){
+ let x=(mark.time-begin)*width/span
+ guard x >= -0.01,x<=width+0.01 else{continue}
+ let row=ends.firstIndex(where:{x-$0>=26}) ?? ends.firstIndex(of:ends.min()!)!
+ ends[row]=x
+ result.append(.init(mark:mark,x:x,y:top+11+Double(row)*21))
+ }
+ return result
+ }
+ var body:some View{
+ ZStack(alignment:.topLeading){
+ ForEach(placements){point in
+ let m=point.mark
+ let tint=Color(hex:[0xf5c67f,0xe38969,0xa4cabc][m.index%3])
+ let dragging=moving==m.id
+ let x=min(width,max(0,point.x+(dragging ? delta:0)))
+ let center=max(13,min(width-13,x))
+ let seconds=begin+x/width*span
+ Group{
+ Path{path in
+ path.move(to:CGPoint(x:center,y:point.y+6))
+ path.addLine(to:CGPoint(x:x,y:point.y+14))
+ path.addLine(to:CGPoint(x:x,y:bottom))
+ }.stroke(tint.opacity(dragging ? 1:0.72),lineWidth:dragging ? 1.5:0.85)
+ ZStack{
+ Path{path in
+ path.move(to:CGPoint(x:2,y:0));path.addLine(to:CGPoint(x:24,y:0))
+ path.addLine(to:CGPoint(x:22,y:17));path.addLine(to:CGPoint(x:14,y:17))
+ path.addLine(to:CGPoint(x:12,y:21));path.addLine(to:CGPoint(x:10,y:17))
+ path.addLine(to:CGPoint(x:0,y:17));path.closeSubpath()
+ }.fill(LinearGradient(colors:[tint,tint.opacity(0.95),tint],startPoint:.top,endPoint:.bottom))
+ HStack(spacing:2){ForEach(0..<7,id:\.self){_ in Rectangle().fill(.white.opacity(0.11)).frame(width:1,height:16)}}.offset(y:-2)
+ Text(m.letter).font(.system(size:13,weight:.bold,design:.serif)).italic().foregroundStyle(.black.opacity(0.82)).offset(y:-2)
+ }.frame(width:24,height:21).rotationEffect(.degrees(m.index%2==0 ? -5:5))
+ .shadow(color:.black.opacity(0.7),radius:1,y:1).position(x:center,y:point.y)
+ if dragging{
+ Text(String(format:"%d:%02d.%03d",Int(seconds)/60,Int(seconds)%60,Int(seconds*1000)%1000))
+ .font(.system(size:11,design:.monospaced)).foregroundStyle(ivory).padding(3).background(.black.opacity(0.9))
+ .position(x:min(width-40,max(40,x)),y:min(bottom-10,point.y+25))
+ }
+ }.allowsHitTesting(false)
+ PointerSurface{origin,pos,ended,clicks in
+ let dx=pos.x-origin.x
+ if ended{
+ moving=nil;delta=0
+ if abs(dx)>2{player.reviseMark(m.id,to:m.time+dx*span/width)}
+ else if clicks>=2{player.reviseMark(m.id,to:nil)}
+ else{player.seek(m.time)}
+ }else{moving=m.id;delta=dx}
+ }.frame(width:24,height:20).position(x:max(13,min(width-13,point.x)),y:point.y)
+ .help(m.letter+" · Click to go there, drag to move, double-click to remove")
+ }
+ }.frame(width:width,height:bottom,alignment:.topLeading)
+ }
+}
