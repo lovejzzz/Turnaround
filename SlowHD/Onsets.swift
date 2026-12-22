@@ -29,7 +29,7 @@ enum Onsets{
  guard power[z]>=cfg.split*top,z==0||power[z]>=power[z-1],z==power.count-1||power[z]>=power[z+1] else{continue}
  guard picks.allSatisfy({p in abs(p-z)*hop>Int(0.012*hz) && power[min(p,z)...max(p,z)].min()!<0.6*min(power[p],power[z])}) else{continue}
  picks.append(z)}
- o+=picks.map{refine(x,($0+t0)*hop)}
+ o+=picks.map{let c=($0+t0)*hop;if let s=surprise(x,c),s.jump>6{return max(0,s.at-Int(0.001*hz))};return refine(x,c)}
  }
  let low=cfg.bands.filter{$0.hi<500}.flatMap{Slow.detect(x,$0)};for v in low where !o.contains(where:{abs($0-v)<Int(0.09*hz)}){o.append(v)}
  // keep what really brings new energy, strongest first; close neighbours must prove it in short windows
@@ -37,9 +37,34 @@ enum Onsets{
  let found:[(at:Int,change:(octave:Double,share:Double),force:Double)]=o.map{v in let r=gain(x,v,g);return (v,r,r.octave+20*r.share)}
  for (v,r,_) in found.sorted(by:{$0.force>$1.force}){
  let d=kept.map{abs($0-v)}.min() ?? 1<<30;guard d>Int(0.012*hz) else{continue}
- if r.octave>=8||(d<Int(0.06*hz) ? r.share>0.25:v1.confirm(v)){kept.append(v)}
+ let new=surprise(x,v+Int(0.001*hz))?.jump ?? 99;guard new>=1||r.octave>=6 else{continue} // nothing unforeseen and no octave louder: not a note
+ if r.octave>=8||(d<Int(0.06*hz) ? r.share>0.25||new>10:v1.confirm(v)){kept.append(v)}
  }
  return kept.sorted()
+ }
+ /// What nobody could have seen coming: the sound around c minus what the 30 ms before it foretell. Tones that go on are
+ /// predictable and vanish; whatever starts stands out from its first sample. Returns the instant and the jump in dB.
+ static func surprise(_ x:Clip,_ c:Int)->(at:Int,jump:Double)?{
+ let p=64,M=Int(0.030*x.hz),g=Int(0.010*x.hz),z=Int(0.009*x.hz),a=c-g-M-p,b=min(x.n,c+z);guard a>=0,b-(c-g)>Int(0.008*x.hz) else{return nil}
+ var y=[Double](repeating:0,count:b-a);for i in a..<b{y[i-a]=Double(x.ch[0][i]+x.ch[1][i])}
+ // least squares: y[n] from the p samples before it, over the 30 ms
+ let n0=p,n1=p+M;var R=[Double](repeating:0,count:(p+1)*(p+1))
+ y.withUnsafeBufferPointer{y in let q=y.baseAddress!
+ for j in 0...p{var v=0.0;vDSP_dotprD(q+n0,1,q+n0-j,1,&v,vDSP_Length(M));R[j]=v}
+ for i in 1...p{for j in i...p{R[i*(p+1)+j]=R[(i-1)*(p+1)+j-1]+q[n0-i]*q[n0-j]-q[n1-i]*q[n1-j]}}}
+ let ridge=1e-7*R[0]+1e-9;var L=[Double](repeating:0,count:p*p),w=[Double](repeating:0,count:p)
+ for i in 0..<p{for j in 0...i{var v=R[(j+1)*(p+1)+i+1]+(i==j ? ridge:0);for k in 0..<j{v-=L[i*p+k]*L[j*p+k]};if i==j{L[i*p+i]=sqrt(max(v,1e-12))}else{L[i*p+j]=v/L[j*p+j]}}}
+ for i in 0..<p{var v=R[i+1];for k in 0..<i{v-=L[i*p+k]*w[k]};w[i]=v/L[i*p+i]}
+ for i in (0..<p).reversed(){var v=w[i];for k in i+1..<p{v-=L[k*p+i]*w[k]};w[i]=v/L[i*p+i]}
+ // the unforeseen part, and the split that explains it best as quiet before and loud after
+ let from=n1-Int(0.004*x.hz),N=y.count-from;var sum=[0.0];sum.reserveCapacity(N+1)
+ for i in from..<y.count{var v=y[i];for k in 0..<p{v-=w[k]*y[i-1-k]};sum.append(sum.last!+v*v)}
+ let floor=1e-9+1e-7*R[0]/Double(M),e=Int(0.0015*x.hz)
+ func split(_ N:Int)->(Int,Double){
+ var best=Double.infinity,at=e;for k in e..<max(e+1,N-e){let u=Double(k)*log(sum[k]/Double(k)+floor)+Double(N-k)*log((sum[N]-sum[k])/Double(N-k)+floor);if u<best{best=u;at=k}}
+ let r=min(N-at,Int(0.005*x.hz));return (at,10*log10(((sum[at+r]-sum[at])/Double(r)+floor)/(sum[at]/Double(at)+floor)))}
+ var (at,jump)=split(N);let latest=at;while at>3*e{let q=split(at);guard q.1>10,q.0<at-e,q.0>latest-Int(0.008*x.hz) else{break};at=q.0} // two starts a few ms apart: the earlier one counts
+ return (a+from+at,jump)
  }
  /// Short-window change across an instant: largest octave gain (dB), and the share of energy sitting in cells that gained 6 dB.
  static func gain(_ x:Clip,_ c:Int,_ f:StereoFFT)->(octave:Double,share:Double){
@@ -50,7 +75,7 @@ enum Onsets{
  cells(2){a,b in if a>1e-4*tot{oct=max(oct,10*log10(a/b))}};cells(1.2){a,b in all+=a;if a>4*b{new+=a}}
  return (oct,new/all)
  }
- /// Steepest 3 ms energy step within 7 ms, above 300 Hz.
+ /// Fallback where there is too little sound to foretell from: steepest 3 ms energy step within 7 ms, above 300 Hz.
  static func refine(_ x:Clip,_ c:Int)->Int{
  let r=Int(0.007*x.hz),w=Int(0.003*x.hz),a=max(0,c-r-w-200),b=min(x.n,c+r+w);guard b-a>2*(r+w) else{return c}
  var z=0.0,sum=[0.0];let k=1-exp(-2*Double.pi*300/x.hz);for i in a..<b{let v=Double(x.ch[0][i]+x.ch[1][i]);z+=k*(v-z);sum.append(sum.last!+(v-z)*(v-z))}

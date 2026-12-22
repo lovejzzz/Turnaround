@@ -32,7 +32,7 @@ In this phrase, the four melody notes that have no grace note take 1.8 to 5.2 ms
 
 ![Diagram in four steps: find the note starts, split by pitch, sort the partials into starting, going on, ending and noise, then put everything back together on one clock.](docs/slow-1-structure.png)
 
-**1. Find the note starts.** The song is searched for moments when new energy appears. Many narrow slices of the pitch range each vote for the instant they rise fastest. That is how a grace note 20 to 40 ms before its main note gets a start of its own.
+**1. Find the note starts.** The song is searched for moments when new energy appears. Many narrow slices of the pitch range each vote for the instant they rise fastest. That is how a grace note 20 to 40 ms before its main note gets a start of its own. Then the exact instant is pinned down by surprise: from the 30 ms before, Turnaround works out how the sound would go on if nothing new happened, and takes that away from what really follows. Tones that keep ringing cancel out. The first thing left over is the new note.
 
 **2. Split by pitch.** Low notes need long windows to sound steady; high notes need short ones to sound quick. The song is therefore handled in three bands, and in each band the window length follows the music. Close to an attack, windows get shorter still.
 
@@ -72,7 +72,7 @@ The partials that go on are lifted out as a signal of their own and keep their l
 
 ### What it can't do
 
-It works from the finished recording, not from separate instruments. A very soft attack under a loud chord can be missed, and is then slowed like a held note.
+It works from the finished recording, not from separate instruments. A soft or slow attack under a loud chord can be missed, and is then slowed like a held note.
 
 <sub>About the comparison: the phrase was synthesized for this page, and one phrase is not a listening test. "Textbook" is a plain phase vocoder with one window of 93 ms and every frequency handled on its own; it is not the method macOS uses. Build-up is the time from 10% to 90% of an attack's peak, measured on the rapid changes in the sound.</sub>
 

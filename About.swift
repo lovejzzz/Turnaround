@@ -6,6 +6,8 @@ let releases:[Release]=[
  Release(version:"1.56",date:"Dec 22, 2026",notes:[
   "The app has a new name: Turnaround. It was called Spotider.",
   "Your library is in the folder Turnaround Library now. Every song keeps its place, loop and marks.",
+  "SLOW HD finds where notes begin more exactly: grace notes over chords, brushes and bass notes are clearer.",
+  "In SLOW HD, no more click when you pause or move to another place.",
   "The folder shown below the link is always the one of the song you hear."]),
  Release(version:"1.55",date:"Dec 22, 2026",notes:[
   "Click the wave at the top to see this window, with everything that changed."]),

@@ -123,6 +123,7 @@ class Player: ObservableObject {
  var idle:Bool{file==nil || !used || (!isPlaying && region==nil && at==0 && scratchPhase==nil)}
  private var used=false // played since it was loaded
  func halt(){
+ if engine.isRunning,!engine.isInManualRenderingMode{live?.hush()}
  scratchPhase=nil;scratchReader=nil;holding=false
  generation+=1;timer?.invalidate();timer=nil
  next?.cancel();next=nil

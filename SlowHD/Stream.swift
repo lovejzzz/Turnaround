@@ -144,6 +144,12 @@ final class SlowVoice{
  desk.pointee.ring=s.slot;desk.pointee.fade=max(1,Int(fade*s.hz));OSMemoryBarrier();desk.pointee.open=true
  }
  func close(fade:Double=0.03){guard let s=stream else{return};desk.pointee.fade=max(1,Int(fade*s.hz));OSMemoryBarrier();desk.pointee.open=false;s.cancel()}
+ /// Fades out in 5 ms and waits, about 25 ms, until the sound card has had it. Stopping the engine in the middle of a wave would click.
+ func hush(){
+ close(fade:0.005);let end=Date().addingTimeInterval(0.03)
+ while !idle,Date()<end{usleep(500)}
+ usleep(12000)
+ }
  /// Silent at once; only while the engine is not rendering.
  func drop(){close();desk.pointee.gain=0;retire()}
  /// Lets go of everything; only once the engine has stopped.
