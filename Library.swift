@@ -50,6 +50,7 @@ class Library:ObservableObject{
  let list=data.split(separator:10).compactMap{try? JSONDecoder().decode(Entry.self,from:Data($0))}.sorted{$0.date>$1.date}
  DispatchQueue.main.async{
  self.looking=false
+ let list=list.filter(Library.belongs) // it may have been taken out while this was looking
  if self.again{self.again=false;self.entries=list;self.refresh();return}
  self.entries=list
  Player.warm(list.map{$0.src})
@@ -62,6 +63,50 @@ class Library:ObservableObject{
  guard tag==task,let entry=rest.first else{return}
  if Library.dress(entry.src,entry.cover){UserDefaults.standard.set(entry.stamp,forKey:"icon."+entry.name)}
  DispatchQueue.main.asyncAfter(deadline:.now()+0.1){self.dressNext(rest.dropFirst(),tag)}
+ }
+}
+// MARK: taking a song out
+extension Library{
+ /// A song taken out of the library keeps its file where it is, and the file carries this mark. A new file of the same
+ /// name does not, so it is never kept out by mistake.
+ private static let mark="local.turnaround.removed"
+ static func isOut(_ file:URL)->Bool{getxattr(file.path,mark,nil,0,0,0)>=0}
+ /// Asked for again: opened and added, or downloaded once more.
+ static func takeBack(_ file:URL){removexattr(file.path,mark,0)}
+ private static func belongs(_ entry:Entry)->Bool{fm.fileExists(atPath:entry.src.path) && !isOut(entry.src)}
+ func takeOut(_ entry:Entry) throws{
+ if fm.fileExists(atPath:entry.src.path),setxattr(entry.src.path,Library.mark,"1",1,0,0) != 0{throw NSError(domain:NSPOSIXErrorDomain,code:Int(errno))}
+ entries.removeAll{$0.name==entry.name}
+ }
+ /// To the Trash. The folder of the album goes along when nothing else is in it, so that both can be brought back together.
+ func delete(_ entry:Entry,keepFolder:Bool) throws{
+ let file=entry.src,album=file.deletingLastPathComponent()
+ if fm.fileExists(atPath:file.path){
+ let others=(try? fm.contentsOfDirectory(atPath:album.path))?.filter{$0 != ".DS_Store" && $0 != file.lastPathComponent}
+ let alone=others?.isEmpty==true && album.deletingLastPathComponent().path==folder.path
+ try fm.trashItem(at:alone && !keepFolder ? album:file,resultingItemURL:nil)
+ }
+ entries.removeAll{$0.name==entry.name}
+ }
+}
+extension Job{
+ /// What is playing goes on: the file is still there. If it was opened by hand, it can be added again.
+ func takeOut(_ entry:Entry,of library:Library) throws{
+ let same=here(entry)
+ try library.takeOut(entry)
+ if same(added){added=nil}
+ }
+ func delete(_ entry:Entry,of library:Library) throws{
+ let same=here(entry),playing=same(player.file),opened=same(local),fresh=same(saved),video=same(videoURL) // while the file is there
+ try library.delete(entry,keepFolder:running) // a download may be about to put something in it
+ if playing{player.unload()}
+ if opened{local=nil;added=nil}
+ if fresh{saved=nil}
+ if video{videoURL=nil}
+ }
+ private func here(_ entry:Entry)->(URL?)->Bool{
+ let path=entry.src.resolvingSymlinksInPath().path
+ return{$0?.resolvingSymlinksInPath().path==path}
  }
 }
 struct Shelf:View{
@@ -80,6 +125,16 @@ struct Shelf:View{
  @Environment(\.accessibilityReduceMotion) private var reduced
  let wide:Bool
  let pick:(Entry)->Void
+ let takeOut:(Entry) throws->Void
+ let delete:(Entry) throws->Void
+ @State private var doomed:Entry?
+ @State private var asking=false
+ @State private var trouble=""
+ @State private var failed=false
+ private func attempt(_ what:String,_ entry:Entry,_ act:(Entry) throws->Void){
+ do{try withAnimation(reduced ? nil:.easeInOut(duration:0.2)){try act(entry)}}
+ catch{trouble="Couldn’t "+what+" “"+entry.title+"”. "+error.localizedDescription;failed=true}
+ }
  var body:some View{
  let words=query.split(whereSeparator:{$0.isWhitespace})
  let visible=library.entries.filter{(!favoritesOnly || stars.contains($0.name)) && $0.matches(words)}
@@ -118,6 +173,11 @@ struct Shelf:View{
  if !wide{Spacer(minLength:0)}
  }.padding(12).background(Plate(bottom:wide ? 6:16)).part("shelf")
  .onReceive(player.$file.removeDuplicates()){playing=$0}
+ .alert("Delete “"+(doomed?.title ?? "")+"”?",isPresented:$asking,presenting:doomed){entry in
+ Button("Move to Trash",role:.destructive){attempt("delete",entry,delete)}
+ Button("Cancel",role:.cancel){}
+ }message:{_ in Text("The file will be moved to the Trash.")}
+ .background{Color.clear.alert(trouble,isPresented:$failed){Button("OK"){}}} // one view can hold only one alert
  }
  func rows(_ visible:[Entry])->some View{
  LazyVStack(spacing:2){
@@ -149,7 +209,11 @@ struct Shelf:View{
  .shadow(color:marked ? .orange.opacity(0.42):.clear,radius:4).frame(width:30,height:38).contentShape(Rectangle())
  }.buttonStyle(.plain).help(marked ? "Remove from favorites":"Add to favorites")
  .accessibilityLabel(marked ? "Remove from favorites":"Add to favorites")
- }.padding(.leading,8).padding(.trailing,4).frame(height:54).background(ivory.opacity(0.01))
+ }.padding(.leading,8).padding(.trailing,4).frame(height:54).background(ivory.opacity(0.01)).contentShape(Rectangle())
+ .contextMenu{
+ Button{attempt("remove",row,takeOut)}label:{Label("Remove from Library",systemImage:"minus.circle")}
+ Button(role:.destructive){doomed=row;asking=true}label:{Label("Delete File…",systemImage:"trash")}
+ }
  }
  }.background(alignment:.topLeading){
  if let index=visible.firstIndex(where:{$0.src==current}){

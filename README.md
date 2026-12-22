@@ -153,6 +153,8 @@ Your music and practice records are kept.
 | ⌘F | Search the library |
 | ⌃⌘F | Full screen |
 
+Right-click a song in the library to remove or delete it. **Remove from Library** only takes it off the list: the file stays in its folder. To bring it back, open the file and press **Add to the Library**, or download it again. **Delete File…** asks first, then moves the file to the Trash.
+
 You can also drag the record to scratch. The knob at the top right changes the look of the whole app, and the wave in the middle of the title bar shows the version and what's new.
 
 ## Where things are kept

@@ -69,7 +69,7 @@ final class Listing:ObservableObject{
  var found=Set<String>()
  for album in (try? fm.contentsOfDirectory(atPath:folder.path)) ?? []{
  for name in (try? fm.contentsOfDirectory(atPath:folder.appendingPathComponent(album).path)) ?? []{
- if let hit=tail.firstMatch(in:name,range:NSRange(name.startIndex...,in:name)){found.insert(String(name[Range(hit.range(at:1),in:name)!]))}
+ if let hit=tail.firstMatch(in:name,range:NSRange(name.startIndex...,in:name)),!Library.isOut(folder.appendingPathComponent(album+"/"+name)){found.insert(String(name[Range(hit.range(at:1),in:name)!]))}
  }
  }
  return found
@@ -78,7 +78,8 @@ final class Listing:ObservableObject{
  return Set(rows.lazy.map(\.id).filter{id in
  guard let data=try? Data(contentsOf:notes.appendingPathComponent(id+"."+kind+".json")),let note=try? JSONSerialization.jsonObject(with:data) as? [Any],note.count==3,
  let path=note[0] as? String,let size=note[1] as? Int else{return false}
- return (try? fm.attributesOfItem(atPath:folder.appendingPathComponent(path).path)[.size] as? Int)==size
+ let file=folder.appendingPathComponent(path)
+ return (try? fm.attributesOfItem(atPath:file.path)[.size] as? Int)==size && !Library.isOut(file)
  })
  }
 }
@@ -304,7 +305,7 @@ extension Job{
  for line in lines{
  if line.hasPrefix("@item "){title=titles[String(line.dropFirst(6))] ?? "";part=0}
  else if line.hasPrefix("@part "){part=max(part,Double(line.dropFirst(6)) ?? 0)}
- else if line.hasPrefix("@local "){got+=1;part=0;came=true}
+ else if line.hasPrefix("@local "){Library.takeBack(folder.appendingPathComponent(String(line.dropFirst(7))));got+=1;part=0;came=true}
  else if line.hasPrefix("@failed"){
  missed+=1;part=0
  let words=line.dropFirst(8).split(separator:" ",maxSplits:1).map(String.init)

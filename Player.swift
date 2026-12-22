@@ -171,6 +171,12 @@ class Player: ObservableObject {
  if let temp=temporary{try? fm.removeItem(at:temp);temporary=nil}
  film?.close();film=nil
  }
+ /// The file is gone, so nothing is loaded any more. What was practised stays on record, in case the file comes back.
+ func unload(){
+ dispose();ticket=UUID();trackChanged.send(ticket)
+ file=nil;kept=[];image=nil;artworkTicket=nil;hasFilm=false;problem="";marks=[];replaceTrace([])
+ used=false;replayPoint=0;duration=0;at=0;region=nil;sourceKey=nil;transpose(0);rate(100);zoom=1;offset=0
+ }
  func zoomAtPin(_ factor:Double){
  guard duration>0 else{return}
  let pin=at/duration
@@ -903,7 +909,7 @@ extension Player{
  return stem.components(separatedBy:" - ")
  }
  var title:String{file==nil ? "No song yet" : parts.count>1 ? parts.dropFirst().joined(separator:" - ") : parts[0]}
- var artist:String{parts.count>1 ? parts[0] : "Local file"}
+ var artist:String{file==nil ? "Choose one in the library":parts.count>1 ? parts[0] : "Local file"}
 }
 struct Deck:View {
  @Environment(\.caseID) private var skin

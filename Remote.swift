@@ -28,6 +28,7 @@ final class Remote{
  private func tell(_ at:Double?=nil){
  if p.isPlaying{begun=true} // until something was played here, the key belongs to whoever had it
  guard begun else{return}
+ guard p.file != nil else{MPNowPlayingInfoCenter.default().nowPlayingInfo=nil;MPNowPlayingInfoCenter.default().playbackState = .stopped;return}
  let center=MPNowPlayingInfoCenter.default(),rate=p.isPlaying ? (p.studio ? Double(p.speed)/100:1):0
  said=(at ?? p.at,rate,ProcessInfo.processInfo.systemUptime)
  var info:[String:Any]=[MPMediaItemPropertyTitle:p.title,MPMediaItemPropertyArtist:p.artist,MPMediaItemPropertyPlaybackDuration:p.duration,

@@ -114,7 +114,7 @@ class Job: ObservableObject {
  if !running{
  link="";finishedLink="";videoURL=nil;saved=nil;ready=false;status="";detail="";error=false
  local=source
- added=source.deletingLastPathComponent().deletingLastPathComponent().path==folder.resolvingSymlinksInPath().path ? source:nil
+ added=source.deletingLastPathComponent().deletingLastPathComponent().path==folder.resolvingSymlinksInPath().path && !Library.isOut(source) ? source:nil
  }
  player.loadFile(source)
  objectWillChange.send()
@@ -162,7 +162,7 @@ class Job: ObservableObject {
  }()
  DispatchQueue.main.async{
  self.adding=false
- if result != nil{library.refresh()}
+ if let result{Library.takeBack(result);library.refresh()}
  guard self.local==source else{return}
  self.added=result
  if result==nil{self.error=true;self.status="Couldn’t add this file. Check the audio and available space."}
@@ -201,12 +201,14 @@ class Job: ObservableObject {
  guard let (proc,out)=launch(youtube(link)==nil ? "runner":"youtube",[url,format]) else{return}
  whole=false;status="Reading the link…"
  DispatchQueue.global().async {
- var log="",n=0
+ var log="",n=0,rest=""
  while true {
  let data=out.fileHandleForReading.availableData
  if data.isEmpty {break}
  let chunk=String(decoding:data,as:UTF8.self)
  log=String((log+chunk).suffix(16000))
+ let lines=(rest+chunk).components(separatedBy:"\n");rest=lines.last!
+ for line in lines.dropLast() where line.hasPrefix("@local "){Library.takeBack(folder.appendingPathComponent(String(line.dropFirst(7))))}
  n+=chunk.components(separatedBy:"Downloaded \"").count-1
  let phase=log.components(separatedBy:"\n").dropLast().last(where:{$0.hasPrefix("@stage ")}).map{String($0.dropFirst(7))}
  let message=n>0 && phase.flatMap(TapeProgress.percentage)==nil ? "Downloaded \(n) so far, processing…" : phase ?? "Reading track info…"
@@ -791,11 +793,11 @@ struct Panel:View {
  @State private var entering=false
  @Environment(\.accessibilityReduceMotion) private var reduceMotion
  func shelf(_ wide:Bool)->some View{
- Shelf(library:library,imported:job.added,player:job.player,wide:wide){entry in
+ Shelf(library:library,imported:job.added,player:job.player,wide:wide,pick:{entry in
  NSApp.keyWindow?.makeFirstResponder(nil)
  if !job.running{job.local=nil;job.added=nil;job.link="";job.videoURL=nil;job.ready=false;job.status=""}
  job.player.load(entry.name,autoplay:true)
- }
+ },takeOut:{try job.takeOut($0,of:library)},delete:{try job.delete($0,of:library)})
  }
  var body:some View{
  GeometryReader{geo in

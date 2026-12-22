@@ -3,6 +3,9 @@ import SwiftUI
 struct Release{let version,date:String,notes:[String]}
 /// What each version brought, newest first. build.sh stops when the version it builds is missing here.
 let releases:[Release]=[
+ Release(version:"1.57",date:"Dec 22, 2026",notes:[
+  "Right-click a song in the library to remove it from the library or to delete its file.",
+  "A removed song keeps its file. Open the file or download the song again to bring it back."]),
  Release(version:"1.56",date:"Dec 22, 2026",notes:[
   "The app has a new name: Turnaround. It was called Spotider.",
   "Your library is in the folder Turnaround Library now. Every song keeps its place, loop and marks.",
