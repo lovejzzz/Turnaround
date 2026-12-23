@@ -251,7 +251,7 @@ struct Cover:View {
  HStack(spacing:12){
  Button{page=noir;choosing=true}label:{icon(mark).frame(width:56,height:56)}.buttonStyle(.plain).help("Choose a Turnaround logo").accessibilityLabel("Choose a Turnaround logo").popover(isPresented:$choosing){
  VStack(alignment:.leading,spacing:14){
- Picker("Series",selection:$page){Text("Midnight Theater").tag(true);Text("Classic Vinyl").tag(false)}.pickerStyle(.segmented).labelsHidden()
+ SlotSwitch(name:"Series",choices:[(true,"Midnight Theater"),(false,"Classic Vinyl")],value:$page,width:360,height:34)
  LazyVGrid(columns:Array(repeating:GridItem(.fixed(64)),count:5),spacing:10){
  ForEach(0..<10,id:\.self){i in
  Button{if page{modern=i}else{classic=i};noir=page;choosing=false}label:{
@@ -722,7 +722,7 @@ struct Panel:View {
  sourceField(progress,inputHeight-(inputHeight-32)*compression).part("link")
  HStack(spacing:12){
  if yt{
- Picker("Download type",selection:$mode){Text("Video").tag("video");Text("Audio Only").tag("audio")}.pickerStyle(.segmented).labelsHidden().frame(width:180).disabled(job.running).part("format")
+ SlotSwitch(name:"Download type",choices:[("video","Video"),("audio","Audio Only")],value:$mode).disabled(job.running).part("type")
  }else{
  HStack(spacing:12){
  Text("Format").font(.system(size:12,weight:.semibold)).engraved().padding(.leading,6)

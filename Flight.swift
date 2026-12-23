@@ -220,7 +220,7 @@ final class Stage{
    }
   }
   part("linkicon",.lifted,leaf,in:source);part("linktext",.lifted,leaf,in:source);for name in ["paste","rule","open"]{part(name,.lifted,leaf,.trail,in:source)}
-  part("format",.lifted,leaf,in:source);bar("download",56,170,56,leaf,in:source)
+  part("format",.lifted,leaf,in:source);part("type",.round(4),leaf,in:source);bar("download",56,170,56,leaf,in:source)
   part("folder",.lifted,leaf,in:source);part("video",.lifted,leaf,.trail,in:source);part("fresh",.lifted,leaf,.trail,in:source)
   bar("status",170,0,90,leaf,in:source);part("preview",.round(8),leaf,in:source)
   // the display and the waveform; where the display makes room the mixer comes in, fixed to its right end

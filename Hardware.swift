@@ -540,6 +540,38 @@ extension View{
  }
  func engraved()->some View{self.modifier(Etch())}
 }
+/// Two settings of one switch: a cap of the case's own metal slides in a dark slot and carries the name of the setting that is on.
+struct SlotSwitch<Value:Hashable>:View{
+ let name:String
+ let choices:[(Value,String)]
+ @Binding var value:Value
+ var width:CGFloat=180
+ var height:CGFloat=36
+ @Environment(\.caseID) private var id
+ @Environment(\.isEnabled) private var enabled
+ @Environment(\.accessibilityReduceMotion) private var reduced
+ var body:some View{
+ let cell=(width-6)/CGFloat(choices.count)
+ let at=choices.firstIndex{$0.0==value} ?? 0
+ ZStack(alignment:.leading){
+ Plate(bottom:4).overlay(RoundedRectangle(cornerRadius:4).strokeBorder(.black.opacity(0.45),lineWidth:0.5))
+ .frame(width:cell,height:height-6).offset(x:3+cell*CGFloat(at))
+ HStack(spacing:0){
+ ForEach(Array(choices.enumerated()),id:\.offset){i,choice in
+ Button{value=choice.0}label:{
+ ZStack{
+ Text(choice.1).foregroundStyle(CaseStyle(id).text.opacity(0.55)).opacity(i==at ? 0:1)
+ Text(choice.1).engraved().opacity(i==at ? 1:0)
+ }.font(.system(size:12,weight:.semibold)).lineLimit(1).frame(width:cell,height:height).contentShape(Rectangle())
+ }.buttonStyle(.plain)
+ }
+ }.padding(.horizontal,3)
+ }.frame(width:width,height:height).glassPanel()
+ .opacity(enabled ? 1:0.78)
+ .animation(reduced ? nil:.spring(duration:0.2,bounce:0.12),value:at)
+ .accessibilityRepresentation{Picker(name,selection:$value){ForEach(Array(choices.enumerated()),id:\.offset){Text($1.1).tag($1.0)}}}
+ }
+}
 struct TransportKey:ButtonStyle{
  @Environment(\.caseID) private var id
  var keyDown=false

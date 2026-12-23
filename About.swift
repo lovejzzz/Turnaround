@@ -3,6 +3,8 @@ import SwiftUI
 struct Release{let version,date:String,notes:[String]}
 /// What each version brought, newest first. build.sh stops when the version it builds is missing here.
 let releases:[Release]=[
+ Release(version:"1.61",date:"Dec 23, 2026",notes:[
+  "The Video and Audio Only switch, and the one in the logo window, are now made of the same material as the case."]),
  Release(version:"1.60",date:"Dec 23, 2026",notes:[
   "Copper Groove is new: old roof copper with verdigris where water would have sat, and an ivory enamel speed knob."]),
  Release(version:"1.59",date:"Dec 23, 2026",notes:[
