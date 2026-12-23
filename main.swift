@@ -524,7 +524,7 @@ struct ConsoleLayout<Source:View,CollectionView:View>:View{
  .offset(x:top.minX,y:top.minY)
  Deck(player:player,style:1,wide:expanded,phase:phase,available:deck.width)
  .frame(width:deck.width,height:deck.height,alignment:.top)
- .background(Plate()).clipShape(RoundedRectangle(cornerRadius:6)).part("deck")
+ .background(Plate(lie:.deck)).clipShape(RoundedRectangle(cornerRadius:6)).part("deck")
  .shadow(color:.black.opacity(0.6),radius:2,y:2)
  .offset(x:deck.minX,y:deck.minY)
  }

@@ -119,7 +119,7 @@ private struct EngravedWheel:View{
  var body:some View{
  let shaft=Shaft.all[kind],r=shaft.radius
 
- let light=[0,7,8,13].contains(kind)
+ let light=[0,7,8,13,15].contains(kind)
  let ink=Color(hex:light ? 0x27180d:0xffe7b9)
  let accent=Color(hex:light ? 0x9e260b:0xff9a48)
  ZStack{
@@ -393,7 +393,20 @@ enum Stock{
  static func plate(_ id:Int)->Image{Image(decorative:picture("Plate"+String(id)),scale:scale)}
  /// What the years did to a whole case panel: worn edges, faded places, old wax. It is soft, so it may be pulled to any
  /// size, and it lies on a panel once: that keeps the sheet below it from showing that it repeats.
- static func age(_ id:Int)->CGImage{picture("Age"+String(id),"png")}
+ /// No two panels of the case age alike: each has a picture of its own, or takes the common one another way round.
+ enum Lie:String,CaseIterable{case source,deck,shelf}
+ static func age(_ id:Int,_ lie:Lie = .source)->CGImage{
+ let plain=picture("Age"+String(id),"png");if lie == .source{return plain}
+ let key="Age"+String(id)+lie.rawValue
+ if Bundle.main.url(forResource:key,withExtension:"png",subdirectory:"dials") != nil{return picture(key,"png")}
+ lock.lock();defer{lock.unlock()}
+ if let ready=made[key]{return ready}
+ let w=plain.width,h=plain.height
+ guard let c=CGContext(data:nil,width:w,height:h,bitsPerComponent:8,bytesPerRow:0,space:CGColorSpace(name:CGColorSpace.sRGB)!,bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue) else{return plain}
+ c.translateBy(x:CGFloat(w),y:lie == .shelf ? CGFloat(h):0);c.scaleBy(x:-1,y:lie == .shelf ? -1:1)
+ c.draw(plain,in:CGRect(x:0,y:0,width:w,height:h))
+ let turned=c.makeImage() ?? plain;made[key]=turned;return turned
+ }
 }
 private struct CaseKey:EnvironmentKey{static let defaultValue=3}
 extension EnvironmentValues{
@@ -494,7 +507,8 @@ struct Metal:View{
 }
 struct Age:View{
  @Environment(\.caseID) private var id
- var body:some View{Image(decorative:Stock.age(id),scale:1).resizable().interpolation(.high)}
+ var lie=Stock.Lie.source
+ var body:some View{Image(decorative:Stock.age(id,lie),scale:1).resizable().interpolation(.high)}
 }
 struct Rim:View{
  var bottom:CGFloat=6
@@ -503,11 +517,12 @@ struct Rim:View{
 }
 struct Plate:View{
  var bottom:CGFloat=6
+ var lie=Stock.Lie.source
  var body:some View{
  let rim=Rim(bottom:bottom)
  ZStack{
  Metal()
- Age()
+ Age(lie:lie)
  LinearGradient(colors:[.white.opacity(0.16),.clear,.black.opacity(0.12)],startPoint:.top,endPoint:.bottom)
  }.clipShape(rim.shape).overlay(rim)
  .shadow(color:.black.opacity(0.85),radius:2,y:2).allowsHitTesting(false)
@@ -551,7 +566,7 @@ func prepareStudioSurfaces(){
  DispatchQueue.global(qos:.utility).async{
  let set=UserDefaults.standard
  let skin=CaseStyle(set.object(forKey:"caseHardware") as? Int ?? 3).id,mixer=set.object(forKey:"mixerHardware") as? Int ?? 3
- _ = Stock.sheet(skin);_ = Stock.age(skin);_ = Stock.plate(mixer)
+ _ = Stock.sheet(skin);for lie in Stock.Lie.allCases{_ = Stock.age(skin,lie)};_ = Stock.plate(mixer)
  prepareStudioDisc()
  }
 }
@@ -582,7 +597,7 @@ private struct Finish {
  .init(0xffdb8b,0x200f15,0xffdb8b,0xff9055,0xca9f50),
  .init(0x122838,0x04172a,0x80eeff,0xf6ffff,0xc2deea,true),
  .init(0xffedd3,0xffe4b5,0x201910,0xb62816,0xb4b1ab),
- .init(0xffe6cb,0x190e0b,0xffae79,0xffe2be,0xd08a63)]
+ .init(0xffe6cb,0xf3e4c4,0x3a2013,0xb83c18,0xd08a63)]
 }
 private struct FinishKey:EnvironmentKey{static let defaultValue=3}
 private extension EnvironmentValues{

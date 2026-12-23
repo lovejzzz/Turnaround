@@ -171,7 +171,7 @@ struct Shelf:View{
  .clipShape(RoundedRectangle(cornerRadius:4)).glassPanel().part("list")
  }
  if !wide{Spacer(minLength:0)}
- }.padding(12).background(Plate(bottom:wide ? 6:16)).part("shelf")
+ }.padding(12).background(Plate(bottom:wide ? 6:16,lie:.shelf)).part("shelf")
  .onReceive(player.$file.removeDuplicates()){playing=$0}
  .alert("Delete “"+(doomed?.title ?? "")+"”?",isPresented:$asking,presenting:doomed){entry in
  Button("Move to Trash",role:.destructive){attempt("delete",entry,delete)}
