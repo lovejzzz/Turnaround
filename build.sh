@@ -15,10 +15,10 @@ for n in 2 3 4 6 7 8 13 14 15 17 21 22; do
 done
 for n in 0 4 8 9 10 11; do rm -f "$d/Resources/scenes/$n.png"; done
 bash make-posters.sh "$d/Resources/posters"
-mkdir -p "$d/Resources/dials"; cp dials/*.png "$d/Resources/dials/"
+rm -rf "$d/Resources/dials"; mkdir -p "$d/Resources/dials"; cp dials/*.png dials/*.jpg "$d/Resources/dials/"
 cp library.py listing.py runner.py engine.py youtube.py Keyhole.icns "$d/Resources/"
 python3 - <<'PY'
 import plistlib
-plistlib.dump(dict(CFBundleName='Turnaround',CFBundleIdentifier='local.tianxing.spotdlmac',CFBundleExecutable='Turnaround',CFBundleIconFile='Keyhole',CFBundlePackageType='APPL',CFBundleDocumentTypes=[dict(CFBundleTypeName='Audio',CFBundleTypeRole='Viewer',LSHandlerRank='Alternate',LSItemContentTypes=['public.audio','org.xiph.ogg-audio','org.xiph.flac']),dict(CFBundleTypeName='Video',CFBundleTypeRole='Viewer',LSHandlerRank='Alternate',LSItemContentTypes=['public.movie','org.matroska.mkv','org.webmproject.webm'])],CFBundleVersion='59',CFBundleShortVersionString='1.58',CFBundleDevelopmentRegion='en',NSHighResolutionCapable=True),open('work/Turnaround.app/Contents/Info.plist','wb'))
+plistlib.dump(dict(CFBundleName='Turnaround',CFBundleIdentifier='local.tianxing.spotdlmac',CFBundleExecutable='Turnaround',CFBundleIconFile='Keyhole',CFBundlePackageType='APPL',CFBundleDocumentTypes=[dict(CFBundleTypeName='Audio',CFBundleTypeRole='Viewer',LSHandlerRank='Alternate',LSItemContentTypes=['public.audio','org.xiph.ogg-audio','org.xiph.flac']),dict(CFBundleTypeName='Video',CFBundleTypeRole='Viewer',LSHandlerRank='Alternate',LSItemContentTypes=['public.movie','org.matroska.mkv','org.webmproject.webm'])],CFBundleVersion='60',CFBundleShortVersionString='1.59',CFBundleDevelopmentRegion='en',NSHighResolutionCapable=True),open('work/Turnaround.app/Contents/Info.plist','wb'))
 PY
 codesign -fs - work/Turnaround.app

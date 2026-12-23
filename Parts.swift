@@ -21,14 +21,12 @@ extension View{
 /// The surfaces themselves, without anything on them. They grow with their panels instead of being pulled.
 struct Surfaces{
  let skin:Int,length:CGFloat
- let metal:CGImage,size:CGSize,edge:CGImage,round:CGImage,glass:CGImage,line:CGImage
- /// The light bands of the bright metal follow the width of a panel; all other finishes have a grain of fixed size.
- var banded:Bool{skin==3}
+ let metal:CGImage,age:CGImage,size:CGSize,edge:CGImage,round:CGImage,glass:CGImage,line:CGImage
  @MainActor static func draw(_ skin:Int,_ size:CGSize)->Surfaces?{
   func shot<V:View>(_ v:V)->CGImage?{let r=ImageRenderer(content:v.environment(\.caseID,skin).environment(\.colorScheme,.dark));r.scale=2;return r.cgImage}
   guard let metal=shot(Metal().frame(width:size.width,height:size.height)),let edge=shot(Rim(bottom:6).frame(width:40,height:40)),let round=shot(Rim(bottom:16).frame(width:40,height:40)),
    let glass=shot(Color.clear.frame(width:24,height:24).glassPanel().padding(2)),let line=shot(GlassEdge().frame(width:24,height:24)) else{return nil}
-  return Surfaces(skin:skin,length:size.width,metal:metal,size:size,edge:edge,round:round,glass:glass,line:line)
+  return Surfaces(skin:skin,length:size.width,metal:metal,age:Stock.age(skin),size:size,edge:edge,round:round,glass:glass,line:line)
  }
 }
 

@@ -8,7 +8,7 @@ let glass:[CGPoint]=[.init(x:162,y:97),.init(x:154,y:100),.init(x:164,y:96),.ini
 private func instrumentImage(_ name:String)->NSImage{
  NSImage(contentsOf:Bundle.main.url(forResource:name,withExtension:"png",subdirectory:"dials")!)!
 }
-let faces:[NSImage]=["0","BlueMkII","2","TitaniumMkII","4","5","Studio01","Studio02","Studio03","Studio04","Studio05","Studio06","Studio07","Studio08","Studio09","Studio10"].map(instrumentImage)
+let faces:[NSImage]=names.indices.map{NSImage(contentsOf:Bundle.main.url(forResource:"Face"+String($0),withExtension:"jpg",subdirectory:"dials")!)!}
 
 struct SevenSegment:View{
  var speed:Int
@@ -373,23 +373,28 @@ private struct PanelPicker:View{
  }
 }
 let ivory=Color(hex:0xf9dec1), fire=Color(hex:0xff6745), carbon=Color(hex:0x241e19)
-let brush:NSImage = {
- let w=640,h=512
- let b=NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:w,pixelsHigh:h,bitsPerSample:8,samplesPerPixel:3,hasAlpha:false,isPlanar:false,colorSpaceName:.deviceRGB,bytesPerRow:w*3,bitsPerPixel:24)!
- let bytes=b.bitmapData!
- var seed:UInt32=91
- func noise()->Double{seed=1664525 &* seed &+ 1013904223;return Double(seed)/4294967296-0.5}
- for y in 0..<h{
- let line=noise()*8
- var v=0.0
- for x in 0..<w{
- v=v*0.94+noise()*6
- let c=Int(139+line+v+noise()*16)
- for i in 0..<3{bytes[(y*w+x)*3+i]=UInt8(clamping:c)}
+/// Every style is cut from one sheet of material. The panels, the keys and the case all take it at the same scale:
+/// 2172 pixels of a picture are 560 points on the screen, and none of it is ever stretched.
+enum Stock{
+ static let scale:CGFloat=2172/560
+ private static let lock=NSLock()
+ private static var made:[String:CGImage]=[:]
+ private static func picture(_ name:String,_ type:String="jpg")->CGImage{
+ lock.lock();defer{lock.unlock()}
+ if let ready=made[name]{return ready}
+ let src=CGImageSourceCreateWithURL(Bundle.main.url(forResource:name,withExtension:type,subdirectory:"dials")! as CFURL,nil)!
+ let cg=CGImageSourceCreateImageAtIndex(src,0,[kCGImageSourceShouldCacheImmediately:true] as CFDictionary)!
+ made[name]=cg
+ return cg
  }
- }
- let image=NSImage(size:NSSize(width:w/2,height:h/2));image.addRepresentation(b);return image
-}()
+ /// Repeats without a visible joint in both directions.
+ static func sheet(_ id:Int)->Image{Image(decorative:picture("Sheet"+String(id)),scale:scale)}
+ /// The volume and transpose panel, with the screws and the edge of the speed panel.
+ static func plate(_ id:Int)->Image{Image(decorative:picture("Plate"+String(id)),scale:scale)}
+ /// What the years did to a whole case panel: worn edges, faded places, old wax. It is soft, so it may be pulled to any
+ /// size, and it lies on a panel once: that keeps the sheet below it from showing that it repeats.
+ static func age(_ id:Int)->CGImage{picture("Age"+String(id),"png")}
+}
 private struct CaseKey:EnvironmentKey{static let defaultValue=3}
 extension EnvironmentValues{
  var caseID:Int{get{self[CaseKey.self]}set{self[CaseKey.self]=newValue}}
@@ -484,29 +489,12 @@ private struct CasePicker:View{
 struct Metal:View{
  @Environment(\.caseID) private var id
  var body:some View{
- if id==3{
- LinearGradient(colors:[0x998471,0xd1bdab,0xf3dfc7,0xc5af99,0xb19c8b,0xe7d4bd,0xcbb8a5,0xa28d7c].map{Color(hex:$0)},startPoint:.leading,endPoint:.trailing)
- .overlay(Image(nsImage:brush).resizable(resizingMode:.tile).blendMode(.overlay).opacity(0.83))
- }else{
- ZStack{
- Canvas{ctx,size in
- guard let tile=MixerShell.grain[id] else{return}
- let surface=ctx.resolve(tile)
- let h:CGFloat=id==15 ? 90:150
- let w=h*surface.size.width/surface.size.height
- for y in 0..<Int(ceil(size.height/h)){
- for x in 0..<Int(ceil(size.width/w)){
- var g=ctx
- g.translateBy(x:CGFloat(x+x%2)*w,y:CGFloat(y+y%2)*h)
- g.scaleBy(x:x%2==0 ? 1:-1,y:y%2==0 ? 1:-1)
- g.draw(surface,in:CGRect(x:0,y:0,width:w+0.35,height:h+0.35))
+ Stock.sheet(id).resizable(resizingMode:.tile).interpolation(.high)
  }
- }
- }
- Color.black.opacity(id==15 ? 0.09:0.02)
- }
- }
- }
+}
+struct Age:View{
+ @Environment(\.caseID) private var id
+ var body:some View{Image(decorative:Stock.age(id),scale:1).resizable().interpolation(.high)}
 }
 struct Rim:View{
  var bottom:CGFloat=6
@@ -519,6 +507,7 @@ struct Plate:View{
  let rim=Rim(bottom:bottom)
  ZStack{
  Metal()
+ Age()
  LinearGradient(colors:[.white.opacity(0.16),.clear,.black.opacity(0.12)],startPoint:.top,endPoint:.bottom)
  }.clipShape(rim.shape).overlay(rim)
  .shadow(color:.black.opacity(0.85),radius:2,y:2).allowsHitTesting(false)
@@ -555,70 +544,15 @@ struct MiniGain:View{
  @ObservedObject var p:Player
  @State var open=false
  var body:some View{
- Button{open=true}label:{Image(systemName:p.volume==0 ? "speaker.slash.fill":"speaker.wave.2.fill").foregroundStyle(ivory).frame(width:24,height:26)}.buttonStyle(.plain).help("Playback volume").accessibilityLabel("Playback volume").popover(isPresented:$open){GainStrip(p:p).background(MixerShell(kind:mixer)).environment(\.finishID,mixer).padding(8).background(carbon)}
+ Button{open=true}label:{Image(systemName:p.volume==0 ? "speaker.slash.fill":"speaker.wave.2.fill").foregroundStyle(ivory).frame(width:24,height:26)}.buttonStyle(.plain).help("Playback volume").accessibilityLabel("Playback volume").popover(isPresented:$open){GainStrip(p:p).background(Plate().environment(\.caseID,mixer)).environment(\.finishID,mixer).padding(8).background(carbon)}
  }
 }
 func prepareStudioSurfaces(){
  DispatchQueue.global(qos:.utility).async{
- _ = Chassis.wide
+ let set=UserDefaults.standard
+ let skin=CaseStyle(set.object(forKey:"caseHardware") as? Int ?? 3).id,mixer=set.object(forKey:"mixerHardware") as? Int ?? 3
+ _ = Stock.sheet(skin);_ = Stock.age(skin);_ = Stock.plate(mixer)
  prepareStudioDisc()
- }
-}
-private struct Chassis:View{
- // Reuse the speed face's machined edges and grain at its original pixel density.
- static func plate(_ width:Int,original:Bool=false)->Image{
- let src=instrumentImage("3").cgImage(forProposedRect:nil,context:nil,hints:nil)!
- let w=src.width,h=src.height
- let space=CGColorSpaceCreateDeviceRGB()
- let input=CGContext(data:nil,width:w,height:h,bitsPerComponent:8,bytesPerRow:w*4,space:space,bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)!
- input.draw(src,in:CGRect(x:0,y:0,width:w,height:h))
- let pixels=input.data!.assumingMemoryBound(to:UInt8.self)
- let output=CGContext(data:nil,width:width,height:h,bitsPerComponent:8,bytesPerRow:width*4,space:space,bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue)!
- let dst=output.data!.assumingMemoryBound(to:UInt8.self)
- // Estimate broad reflections from the clear strip, retaining grain and edge contrast.
- func fade(_ n:Double)->Double{min(1,max(0,n))}
- let correction=(0..<w).map{x -> Double in
- var sum=0
- for y in 10..<39{sum+=Int(pixels[4*(y*w+x)+1])}
- return (183-Double(sum)/29)*0.78
- }
- let copies=width>1000 ? 4:2
- for x in 0..<width{
- let edge=min(x,width-1-x)
- let phase=Double(x)*Double(copies)/Double(width)
- let t=abs(phase.truncatingRemainder(dividingBy:2)-1)
- let u=Int((1-t)*412)+48
- let lift=original ? correction[x]*fade(Double(x-51)/36)*fade(Double(567-x)/60):correction[u]
- for y in 0..<h{
- let border=min(y,h-1-y)
- let blend=min(1.0,max(0.0,Double(edge-49)/54))
- let corner=min(1.0,max(0.0,Double(59-border)/11))
- let side=min(1.0,max(0.0,Double(23-edge)/14))
- let direct=max(side,corner*(1-blend))
- let v=border<44 ? y:8+((y*13+y/31)%34)
- let sample=border<59 ? 54:min(23,edge)
- let a=4*(y*w+(original ? x:min(edge,w-1)))
- let b=4*(y*w+sample)
- let c=4*(v*w+u)
- let d=4*(y*width+x)
- let top=fade(Double(56-y)/12),bottom=fade(Double(y-342)/16)
- let relief=original ? max(top,bottom):blend
- let tone=lift*relief*fade(Double(border-3)/6)
- for k in 0..<4{
- let base=Double(pixels[c+k])*blend+Double(pixels[b+k])*(1-blend)
- let raw=original ? Double(pixels[a+k]):base*(1-direct)+Double(pixels[a+k])*direct
- dst[d+k]=UInt8(clamping:Int((raw+(k==3 ? 0:tone)).rounded()))
- }
- }
- }
- return Image(decorative:output.makeImage()!,scale:2)
- }
- static let wide=plate(2200)
- static let mini=plate(696)
- var body:some View{
- GeometryReader{g in
- (g.size.width>300 ? Self.wide:Self.mini).resizable().clipShape(RoundedRectangle(cornerRadius:5.3)).shadow(color:.black.opacity(0.65),radius:3,y:2)
- }.allowsHitTesting(false)
  }
 }
 private struct Finish {
@@ -648,7 +582,7 @@ private struct Finish {
  .init(0xffdb8b,0x200f15,0xffdb8b,0xff9055,0xca9f50),
  .init(0x122838,0x04172a,0x80eeff,0xf6ffff,0xc2deea,true),
  .init(0xffedd3,0xffe4b5,0x201910,0xb62816,0xb4b1ab),
- .init(0x281711,0x190e0b,0xffae79,0xffe2be,0x6c3921,true)]
+ .init(0xffe6cb,0x190e0b,0xffae79,0xffe2be,0xd08a63)]
 }
 private struct FinishKey:EnvironmentKey{static let defaultValue=3}
 private extension EnvironmentValues{
@@ -656,28 +590,9 @@ private extension EnvironmentValues{
 }
 private struct MixerShell:View{
  let kind:Int
- private static let stock=[2,11,5,12,3,7,1,2,3,4,5,6,7,8,9,10]
- private static let plates=(1...11).map{ n -> NSImage in
- let url=Bundle.main.url(forResource:"Bank"+String(n),withExtension:"png",subdirectory:"dials")!
- let src=CGImageSourceCreateWithURL(url as CFURL,nil)!
- let cg=CGImageSourceCreateThumbnailAtIndex(src,0,[kCGImageSourceCreateThumbnailFromImageAlways:true,kCGImageSourceThumbnailMaxPixelSize:1024] as CFDictionary)!
- return NSImage(cgImage:cg,size:NSSize(width:106*CGFloat(cg.width)/CGFloat(cg.height),height:106))
- }
- static let grain:[Int:Image]=Dictionary(uniqueKeysWithValues:catalogue.prefix(12).filter{$0 != 3}.map{ i in
- let src=plates[stock[i]-1].cgImage(forProposedRect:nil,context:nil,hints:nil)!
- let box=CGRect(x:0,y:0,width:src.width,height:src.height)
- return (i,Image(decorative:src.cropping(to:box.insetBy(dx:box.width*0.09,dy:box.height*0.12))!,scale:2))
- })
  var body:some View{
- if kind==3{Chassis()}
- else if kind==0{Chassis().overlay(Color.black.opacity(0.65),in:RoundedRectangle(cornerRadius:5))}
- else{
- let image=Self.plates[Self.stock[kind]-1]
- Image(nsImage:image).resizable(capInsets:EdgeInsets(top:0,leading:image.size.width*0.09,bottom:0,trailing:image.size.width*0.09))
-
- .overlay(Color.black.opacity([8,10,12,14].contains(kind) ? 0.18:0))
+ Stock.plate(kind).resizable().interpolation(.high)
  .clipShape(RoundedRectangle(cornerRadius:5.3)).shadow(color:.black.opacity(0.65),radius:3,y:2).allowsHitTesting(false)
- }
  }
 }
 private struct Legend:View{

@@ -282,8 +282,9 @@ final class Stage{
   outer.layer.maskedCorners=[.layerMinXMinYCorner,.layerMaxXMinYCorner];let r=pick(low,CGFloat(6));move(outer.layer,"cornerRadius",r.0,r.1)
   node.layer.maskedCorners=low>6 ? [.layerMinXMaxYCorner,.layerMaxXMaxYCorner]:[.layerMinXMinYCorner,.layerMaxXMinYCorner,.layerMinXMaxYCorner,.layerMaxXMaxYCorner]
   let metal=picture(looks.metal),full=looks.size
-  func seen(_ r:CGRect)->CGRect{CGRect(x:0,y:1-r.height/full.height,width:looks.banded ? 1:r.width/full.width,height:r.height/full.height)}
+  func seen(_ r:CGRect)->CGRect{CGRect(x:0,y:1-r.height/full.height,width:r.width/full.width,height:r.height/full.height)}
   put(metal,s,w,in:node);let part=pick(seen(s),seen(w));move(metal,"contentsRect",part.0,part.1)
+  put(picture(looks.age),s,w,in:node)
   let light=CAGradientLayer();light.startPoint=CGPoint(x:0.5,y:1);light.endPoint=CGPoint(x:0.5,y:0)
   light.colors=[CGColor(gray:1,alpha:0.16),CGColor(gray:0.5,alpha:0),CGColor(gray:0,alpha:0.12)];put(light,s,w,in:node)
   put(frame(looks.edge,0),s,w,in:node)
