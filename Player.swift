@@ -167,12 +167,15 @@ class Player: ObservableObject {
  if d.object(forKey:key)==nil{d.set(old+[Double(d.integer(forKey:"practiceSteps")),Double(d.object(forKey:"practiceRoot") as? Int ?? -1)],forKey:key)}
  for k in ["practiceState","practiceSteps","practiceRoot","gainMuted"]{d.removeObject(forKey:k)}
  }
+ /// What is left to do once the sound stops: the song was taken out of the library while it was playing.
+ var parting:(()->Void)?
+ private func part(){DispatchQueue.main.async{[weak self] in if let self,!self.isPlaying,let last=self.parting{self.parting=nil;last()}}}
  func dispose(){
- remember();halt();engine.stop();audio=nil;song=nil;standby?.cancel();standby=nil;for v in voices{v.empty()}
+ parting=nil;remember();halt();engine.stop();audio=nil;song=nil;standby?.cancel();standby=nil;for v in voices{v.empty()}
  if let temp=temporary{try? fm.removeItem(at:temp);temporary=nil}
  film?.close();film=nil
  }
- /// The file is gone, so nothing is loaded any more. What was practised stays on record, in case the file comes back.
+ /// The song is gone, so nothing is loaded any more. What was practised stays on record, in case it comes back.
  func unload(){
  dispose();ticket=UUID();trackChanged.send(ticket)
  file=nil;kept=[];image=nil;artworkTicket=nil;hasFilm=false;problem="";marks=[];replaceTrace([])
@@ -252,7 +255,7 @@ class Player: ObservableObject {
  @Published var spaceDown=false
  private(set) var replayPoint=0.0
  func toggle(){
- if isPlaying{tick();halt();readyFine()}
+ if isPlaying{tick();halt();readyFine();part()}
  else{replayPoint=at>=duration-0.00005 ? 0:at;begin()}
  }
  func replay(){
@@ -396,7 +399,7 @@ class Player: ObservableObject {
  node.scheduleSegment(f,startingFrame:first,frameCount:frames,at:nil,completionCallbackType:active == nil ? .dataPlayedBack:.dataConsumed){[weak self] _ in
  DispatchQueue.main.async{
  guard let self=self,id==self.generation else{return}
- if let r=active{enqueue(r.lowerBound)}else{self.halt();self.at=0}
+ if let r=active{enqueue(r.lowerBound)}else{self.halt();self.at=0;self.part()}
  }
  }
  }
@@ -522,7 +525,7 @@ class Player: ObservableObject {
  else if let s=live?.stream{
  let pos=min(duration,s.position)
  if !holding && !unseen{at=pos}
- if s.finished{halt();at=0;return}
+ if s.finished{halt();at=0;part();return}
  // Running low: let the system unit take over before the sound stops, and try again further on.
  if !s.complete,s.buffered<(s.deep ? 0.2:0.06){
  strikes+=1;next?.cancel();next=nil
@@ -590,7 +593,8 @@ class Player: ObservableObject {
  let t=Timer(timeInterval:3,repeats:true){[weak self] _ in self?.remember()};t.tolerance=1
  RunLoop.main.add(t,forMode:.common)
  Player.adoptOldRecord()
- if let path=settings.string(forKey:"practiceFile"),Player.accepts(URL(fileURLWithPath:path)){loadFile(URL(fileURLWithPath:path),autoplay:false)}
+ if let path=settings.string(forKey:"practiceFile"),Library.isOut(URL(fileURLWithPath:path)){} // taken out of the library: start with nothing
+ else if let path=settings.string(forKey:"practiceFile"),Player.accepts(URL(fileURLWithPath:path)){loadFile(URL(fileURLWithPath:path),autoplay:false)}
  else if let name=settings.string(forKey:"recent"){
  if name.contains("/"){load(name)}
  else if let groups=try? fm.contentsOfDirectory(at:folder,includingPropertiesForKeys:nil,options:.skipsHiddenFiles){
@@ -620,6 +624,7 @@ class Player: ObservableObject {
  /// `fromStart`: play from the beginning, with the speed, loop, key and zoom the song had.
  func loadFile(_ url:URL,autoplay:Bool=true,fromStart:Bool=false,recent:String?=nil){
  guard recent != nil || Player.accepts(url) else{return}
+ parting=nil // asked for again
  if file==url && audio != nil{
  if autoplay && !isPlaying{if fromStart{replayPoint=0;replay()}else{toggle()}}
  return

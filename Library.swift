@@ -90,11 +90,18 @@ extension Library{
  }
 }
 extension Job{
- /// What is playing goes on: the file is still there. If it was opened by hand, it can be added again.
+ /// A song that is playing goes on until it is paused or over, then the player is empty. One that is not playing leaves at once.
  func takeOut(_ entry:Entry,of library:Library) throws{
  let same=here(entry)
  try library.takeOut(entry)
  if same(added){added=nil}
+ guard same(player.file) else{return}
+ let leave={[weak self] in
+ guard let self,same(self.player.file),Library.isOut(entry.src) else{return} // it may have been added again meanwhile
+ self.player.unload()
+ if same(self.local){self.local=nil}
+ }
+ if player.isPlaying{player.parting=leave}else{leave()}
  }
  func delete(_ entry:Entry,of library:Library) throws{
  let same=here(entry),playing=same(player.file),opened=same(local),fresh=same(saved),video=same(videoURL) // while the file is there
