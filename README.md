@@ -11,9 +11,9 @@ A practice player for musicians, for the Mac. Slow a solo down, loop the hard ba
 - **Slow down to 10%** without changing the pitch. In full screen, at 40% and below, our own algorithm, SLOW HD, keeps the notes clear.
 - **Loop a passage**, drag its edges, and zoom into the waveform.
 - **Transpose** by up to 12 semitones in either direction.
-- **Mark places** in a song and jump back to where you started.
+- **Mark places** in a song with A, B, C…, and jump back to where you started.
 - **Play video too.** The picture stays in step with the sound at any speed.
-- **Remembers every song**: position, speed, loop, key and marks.
+- **Remembers every song**: speed, loop, key and marks. When you open the app, you are back where you stopped.
 - **Opens your own files**, or downloads from Spotify and YouTube links, including playlists and channels.
 
 ## How the slow-down works
@@ -141,6 +141,7 @@ Your music and practice records are kept.
 2. Press the space bar to play.
 3. Go to full screen (⌃⌘F). That is where you practice: the speed dial, transpose, loop and the large waveform are there.
 4. Turn the dial to slow down, and press **L** to loop from where you are.
+5. Press **Mark**, beside the zoom, to mark the place you hear. Click a mark to go there, drag it to move it, double-click it to remove it.
 
 | Key | What it does |
 | --- | --- |

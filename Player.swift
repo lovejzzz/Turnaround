@@ -150,13 +150,14 @@ class Player: ObservableObject {
  d.set(volume,forKey:"gainPercent");d.set(file.path,forKey:"practiceFile")
  d.set(Array(now.dropLast()),forKey:Player.practiceKey(file))
  }
- private func recall(){
+ private func recall(fromStart:Bool){
  kept=[]
  guard let file,let s=UserDefaults.standard.array(forKey:Player.practiceKey(file)) as? [Double],s.count==8 else{rate(100);return}
  if (0..<12).contains(Int(s[7])){sourceKey=Int(s[7])}
  transpose(Int(s[6]));at=max(0,min(duration,s[0]));rate(Int(s[1]))
  if s[2]>=0 && s[3]>s[2] && s[3]<=duration{region=s[2]...s[3]}
  zoom=min(64,max(1,s[4]));offset=max(0,min(1-1/zoom,s[5]))
+ if fromStart{at=0;offset=0}
  }
  /// Up to 1.48 there was a single record, for the last song only.
  private static func adoptOldRecord(){
@@ -599,10 +600,10 @@ class Player: ObservableObject {
  }
  }
  }
- func load(_ name:String,autoplay:Bool=false){
+ func load(_ name:String,autoplay:Bool=false,fromStart:Bool=false){
  let url=folder.appendingPathComponent(name).standardizedFileURL.resolvingSymlinksInPath()
  guard url.deletingLastPathComponent().deletingLastPathComponent().path==folder.resolvingSymlinksInPath().path, fm.fileExists(atPath:url.path) else{return}
- loadFile(url,autoplay:autoplay,recent:name)
+ loadFile(url,autoplay:autoplay,fromStart:fromStart,recent:name)
  }
  static func still(_ url:URL)->Data{
  let p=Process(),pipe=Pipe()
@@ -616,9 +617,13 @@ class Player: ObservableObject {
  guard url.isFileURL, (try? url.resourceValues(forKeys:[.isRegularFileKey]).isRegularFile)==true else{return false}
  return formats.contains(Substring(url.pathExtension.lowercased())) || (try? url.resourceValues(forKeys:[.contentTypeKey]).contentType?.conforms(to:.audio))==true
  }
- func loadFile(_ url:URL,autoplay:Bool=true,recent:String?=nil){
+ /// `fromStart`: play from the beginning, with the speed, loop, key and zoom the song had.
+ func loadFile(_ url:URL,autoplay:Bool=true,fromStart:Bool=false,recent:String?=nil){
  guard recent != nil || Player.accepts(url) else{return}
- if file==url && audio != nil{if autoplay && !isPlaying{toggle()};return}
+ if file==url && audio != nil{
+ if autoplay && !isPlaying{if fromStart{replayPoint=0;replay()}else{toggle()}}
+ return
+ }
  dispose();used=false;replayPoint=0;zoom=1;offset=0;duration=0;at=0;region=nil;sourceKey=nil;transpose(0)
  let key=Player.traceID(url)
  let hit=Player.traces.object(forKey:key)
@@ -677,7 +682,7 @@ class Player: ObservableObject {
  self.engine.connect(self.fader,to:self.engine.mainMixerNode,format:f.processingFormat)
  self.song=slow
  if let stereo=AVAudioFormat(standardFormatWithSampleRate:f.processingFormat.sampleRate,channels:2){for v in self.voices{self.engine.connect(v.node,to:self.engine.mainMixerNode,format:stereo)}}
- self.recall();self.replayPoint=self.at
+ self.recall(fromStart:fromStart);self.replayPoint=self.at
  if autoplay{self.begin()}else{self.readyFine()}
  }
  guard hit==nil,decoded != nil else{return}
@@ -991,6 +996,11 @@ struct Deck:View {
  Button{player.zoomAtPin(1/player.zoom)}label:{Text(String(format:"%.1f×",player.zoom)).monospacedDigit()}.help("Reset zoom")
  Button{player.zoomAtPin(2)}label:{Image(systemName:"plus.magnifyingglass")}
  }.buttonStyle(.plain).foregroundStyle(ivory).padding(10).glassPanel().part("zoom")
+ Button{player.addMark()}label:{
+ HStack(spacing:7){Image(systemName:"bookmark");Text("MARK").tracking(1.2)}
+ .foregroundStyle(ivory).padding(.horizontal,10).frame(height:36).contentShape(Rectangle())
+ }.buttonStyle(.plain).help("Mark this place  (B)").accessibilityLabel("Mark this place").disabled(player.duration==0)
+ .glassPanel().part("mark").padding(.leading,6)
  Spacer()
  HStack(spacing:0){
  Button{player.toggleLoop()}label:{

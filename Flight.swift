@@ -229,7 +229,7 @@ final class Stage{
   guard let display=s["display"],let shown=w["display"],let play=s["play"] else{return}
   if let r=s["gain"]{part("gain",.lifted,leaf,.trail,in:deck,wide:CGRect(x:shown.maxX-(display.maxX-r.minX),y:shown.midY-r.height/2,width:r.width,height:r.height))}
   for name in ["mixer","dial"]{if let r=w[name]{part(name,.plain,leaf,.trail,in:guests,small:CGRect(x:ds.maxX+r.minX-shown.maxX,y:ds.minY+r.minY-dw.minY,width:r.width,height:r.height))}}
-  for name in ["zoomword","zoom","loop"]{if let r=w[name]{ // up from below the edge
+  for name in ["zoomword","zoom","mark","loop"]{if let r=w[name]{ // up from below the edge
    part(name,name=="zoomword" ? .lifted:.round(4),leaf,in:guests,small:CGRect(x:name=="loop" ? ds.maxX-(dw.maxX-r.minX):r.minX-dw.minX+ds.minX,y:ds.maxY+8+r.minY-(w["zoom"]?.minY ?? r.minY),width:r.width,height:r.height))
   }}
   for name in ["back","forward"]{part(name,.disc,leaf,.middle,in:guests,small:play)} // out from behind the play key

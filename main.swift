@@ -755,7 +755,7 @@ struct Panel:View {
  HStack(spacing:8){Image(systemName:"folder").font(.system(size:16));Text((current.path as NSString).abbreviatingWithTildeInPath).font(.system(size:12)).lineLimit(1).multilineTextAlignment(.leading).truncationMode(.middle)}
  }.buttonStyle(.plain).engraved().help(current.path).part("folder")
  Spacer()
- if let fresh{Button("Play"){job.saved=nil;job.player.loadFile(fresh)}.buttonStyle(.plain).engraved().help("Play the new download. The song you are practicing keeps its position and loop.").part("fresh")}
+ if let fresh{Button("Play"){job.saved=nil;job.player.loadFile(fresh)}.buttonStyle(.plain).engraved().help("Play the new download. The song you are practicing keeps its speed, loop and marks.").part("fresh")}
  if let url=job.videoURL {Button("Open Video"){NSWorkspace.shared.open(url)}.buttonStyle(.plain).engraved().part("video")}
  }
  }
@@ -796,7 +796,7 @@ struct Panel:View {
  Shelf(library:library,imported:job.added,player:job.player,wide:wide,pick:{entry in
  NSApp.keyWindow?.makeFirstResponder(nil)
  if !job.running{job.local=nil;job.added=nil;job.link="";job.videoURL=nil;job.ready=false;job.status=""}
- job.player.load(entry.name,autoplay:true)
+ job.player.load(entry.name,autoplay:true,fromStart:true)
  },takeOut:{try job.takeOut($0,of:library)},delete:{try job.delete($0,of:library)})
  }
  var body:some View{
