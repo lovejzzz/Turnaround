@@ -296,12 +296,24 @@ struct Dial:View{
  @AppStorage("titaniumHardware") var kind=3
  @State var show=false
  @State private var drag:DialDrag?
+ @State private var held:Int? // the speed when the number was taken hold of
+ @State private var slid=false
  var width:CGFloat{wide ? 265:198}
  var body:some View{
  Hardware(kind:kind,speed:p.speed,width:width)
  .overlay{
  HStack(spacing:0){
- Button{show=true}label:{Color.clear.frame(width:width*0.61,height:width*0.4).contentShape(Rectangle())}.buttonStyle(.plain).help("Choose a speed panel").accessibilityLabel("Choose a speed panel · "+names[kind]+" · "+String(p.speed)+"%")
+ PointerSurface(cursor:.resizeLeftRight){origin,pos,ended,_ in
+ let base=held ?? p.speed,dx=pos.x-origin.x
+ held=base;if abs(dx)>3{slid=true}
+ if slid{
+ let speed=min(200,max(10,base+Int((dx*(NSEvent.modifierFlags.contains(.shift) ? 0.1:0.5)).rounded())))
+ if speed != p.speed{p.rate(speed)}
+ }else if ended{show=true}
+ if ended{held=nil;slid=false}
+ }.frame(width:width*0.61,height:width*0.4).help("Drag left or right to change the speed · Hold ⇧ for fine control · Click to choose a speed panel")
+ .accessibilityElement().accessibilityLabel("Speed").accessibilityValue(String(p.speed)+"%").accessibilityAddTraits(.isButton).accessibilityHint("Opens the speed panels")
+ .accessibilityAction{show=true}.accessibilityAdjustableAction{p.nudge($0 == .increment,fine:false)}
  PointerSurface{origin,pos,ended,clicks in
  if clicks>=2{p.rate(100);drag=nil;return}
  let shaft=Shaft.all[kind],scale=width/500

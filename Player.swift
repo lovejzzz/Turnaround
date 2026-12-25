@@ -118,6 +118,11 @@ class Player: ObservableObject {
  speed=min(200,max(10,n));pitch.rate=studio ? Float(speed)/100:1
  if isPlaying{route()}else{readyFine()}
  }
+ /// The next step of 5 (`fine`: 1) percent.
+ func nudge(_ up:Bool,fine:Bool){
+ let step=fine ? 1:5
+ rate((up ? speed/step+1:(speed+step-1)/step-1)*step)
+ }
  /// Nothing is being practised, so another song may take its place unasked.
  /// A song brought back at start-up and not played since does not count; neither does one that has played to its end.
  var idle:Bool{file==nil || !used || (!isPlaying && region==nil && at==0 && scratchPhase==nil)}
@@ -158,6 +163,7 @@ class Player: ObservableObject {
  if s[2]>=0 && s[3]>s[2] && s[3]<=duration{region=s[2]...s[3]}
  zoom=min(64,max(1,s[4]));offset=max(0,min(1-1/zoom,s[5]))
  if fromStart{at=0;offset=0}
+ placed=false;roaming=false
  }
  /// Up to 1.48 there was a single record, for the last song only.
  private static func adoptOldRecord(){
@@ -179,13 +185,14 @@ class Player: ObservableObject {
  func unload(){
  dispose();ticket=UUID();trackChanged.send(ticket)
  file=nil;kept=[];image=nil;artworkTicket=nil;hasFilm=false;problem="";marks=[];replaceTrace([])
- used=false;replayPoint=0;duration=0;at=0;region=nil;sourceKey=nil;transpose(0);rate(100);zoom=1;offset=0
+ used=false;placed=false;roaming=false;replayPoint=0;duration=0;at=0;region=nil;sourceKey=nil;transpose(0);rate(100);zoom=1;offset=0
  }
  func zoomAtPin(_ factor:Double){
  guard duration>0 else{return}
  let pin=at/duration
  let relative=(pin-offset)*zoom
  let fraction=(0...1).contains(relative) ? relative:0.5
+ roaming=false
  withAnimation(reduced ? nil:.timingCurve(0.22,0.70,0.26,1,duration:0.24)){
  zoom=min(64,max(1,zoom*factor))
  offset=max(0,min(1-1/zoom,pin-fraction/zoom))
@@ -216,7 +223,8 @@ class Player: ObservableObject {
  /// Moves the edges of the loop. A pin that was inside stays inside.
  func resize(_ r:ClosedRange<Double>){
  let inside=region?.contains(at)==true
- region=r;seek(inside && at>=r.upperBound ? r.lowerBound:at)
+ let byHand=placed
+ region=r;seek(inside && at>=r.upperBound ? r.lowerBound:at);placed=byHand
  }
  func toggleLoop(){
  guard studio,duration>0 else{return}
@@ -234,18 +242,28 @@ class Player: ObservableObject {
  offset=max(0,min(1-1/zoom,start/duration-0.06/zoom))
  }
  }
+ /// Brings a moment into the picture if it is outside.
+ private func show(_ t:Double){
+ if duration>0 && (t/duration<offset || t/duration>offset+1/zoom){offset=max(0,min(1-1/zoom,t/duration-0.5/zoom))}
+ }
+ /// The waveform was pushed away from the pin by hand, so it does not run after the pin until that is back in the picture.
+ private var roaming=false
+ /// Moves the waveform sideways by a part of its width.
+ func pan(_ part:Double){
+ guard duration>0,zoom>1 else{return}
+ offset=max(0,min(1-1/zoom,offset+part/zoom))
+ roaming=at/duration<offset || at/duration>offset+1/zoom
+ }
  func seek(_ t:Double){
  let resume=isPlaying;halt()
- at=max(0,min(t,duration))
- if duration>0 && (at/duration<offset || at/duration>offset+1/zoom){
- offset=max(0,min(1-1/zoom,at/duration-0.5/zoom))
- }
+ at=max(0,min(t,duration));placed=true;roaming=false
+ show(at)
  if resume{begin()}else{readyFine()}
  }
  func loop(_ a:Double,_ b:Double){
  let lo=max(0,min(a,b)),hi=min(duration,max(a,b))
  if hi-lo<0.1{return}
- region=lo...hi;seek(lo)
+ region=lo...hi;seek(lo);placed=false
  }
  func clearLoop(){region=nil;seek(at)}
  /// While the pin is dragged it shows where it will land; the sound goes on until it is let go.
@@ -254,9 +272,20 @@ class Player: ObservableObject {
  var typing=false // the search field has the keyboard
  @Published var spaceDown=false
  private(set) var replayPoint=0.0
+ /// The pin stands where it was put by hand. Once the sound has been inside the loop that no longer counts.
+ private var placed=false
+ /// Where play begins: with a loop at its start, unless the pin was put somewhere else.
+ var startPoint:Double{
+ if !placed,let r=activeLoop{return r.lowerBound}
+ return at>=duration-0.00005 ? 0:at
+ }
  func toggle(){
  if isPlaying{tick();halt();readyFine();part()}
- else{replayPoint=at>=duration-0.00005 ? 0:at;begin()}
+ else{
+ replayPoint=startPoint;roaming=false
+ if at != replayPoint{at=replayPoint;show(at)}
+ begin()
+ }
  }
  func replay(){
  guard audio != nil,duration>0,scratchPhase==nil else{return}
@@ -314,7 +343,7 @@ class Player: ObservableObject {
  scratchPhase=a
  discAngle+=delta*180/Double.pi
  let seconds=delta*1.8/(2*Double.pi)
- at=min(duration,max(0,at+seconds))
+ at=min(duration,max(0,at+seconds));placed=true;roaming=false
  if zoom>1 && (at/duration<offset || at/duration>offset+1/zoom){offset=max(0,min(1-1/zoom,at/duration-0.5/zoom))}
  let now=ProcessInfo.processInfo.systemUptime
  let elapsed=max(0.003,now-turnTime);turnTime=now
@@ -363,8 +392,8 @@ class Player: ObservableObject {
  private func readyFine(){
  waiting+=1;let id=waiting
  DispatchQueue.main.asyncAfter(deadline:.now()+0.12){[weak self] in // not for every step of a drag
- guard let self,id==self.waiting,!self.isPlaying,self.scratchPhase==nil,self.at<self.duration-0.05 else{return}
- guard self.useFine,let song=self.song,let key=self.fineKey(self.at) else{self.standby?.cancel();self.standby=nil;return}
+ guard let self,id==self.waiting,!self.isPlaying,self.scratchPhase==nil,self.startPoint<self.duration-0.05 else{return}
+ guard self.useFine,let song=self.song,let key=self.fineKey(self.startPoint) else{self.standby?.cancel();self.standby=nil;return}
  if self.standby?.key != key{self.standby?.cancel();self.standby=SlowStream(song,key,drag:self.drag)}
  }
  }
@@ -399,7 +428,7 @@ class Player: ObservableObject {
  node.scheduleSegment(f,startingFrame:first,frameCount:frames,at:nil,completionCallbackType:active == nil ? .dataPlayedBack:.dataConsumed){[weak self] _ in
  DispatchQueue.main.async{
  guard let self=self,id==self.generation else{return}
- if let r=active{enqueue(r.lowerBound)}else{self.halt();self.at=0;self.part()}
+ if let r=active{enqueue(r.lowerBound)}else{self.halt();self.at=0;self.placed=false;self.part()}
  }
  }
  }
@@ -525,7 +554,7 @@ class Player: ObservableObject {
  else if let s=live?.stream{
  let pos=min(duration,s.position)
  if !holding && !unseen{at=pos}
- if s.finished{halt();at=0;part();return}
+ if s.finished{halt();at=0;placed=false;part();return}
  // Running low: let the system unit take over before the sound stops, and try again further on.
  if !s.complete,s.buffered<(s.deep ? 0.2:0.06){
  strikes+=1;next?.cancel();next=nil
@@ -534,7 +563,10 @@ class Player: ObservableObject {
  }
  if unseen{follow()}else{advanceMotion()}
  handOver();route()
- if zoom>1 && !holding && duration>0 && (at/duration<offset || at/duration>offset+1/zoom){offset=min(1-1/zoom,max(0,at/duration-0.1/zoom))}
+ if placed,!holding,let r=activeLoop,at>=r.lowerBound,at<r.upperBound{placed=false}
+ let hidden=zoom>1 && duration>0 && (at/duration<offset || at/duration>offset+1/zoom)
+ if !hidden{roaming=false}
+ if hidden && !holding && !roaming{offset=min(1-1/zoom,max(0,at/duration-0.1/zoom))}
  }
  private final class Trace {
  let samples:[Float]
@@ -629,7 +661,7 @@ class Player: ObservableObject {
  if autoplay && !isPlaying{if fromStart{replayPoint=0;replay()}else{toggle()}}
  return
  }
- dispose();used=false;replayPoint=0;zoom=1;offset=0;duration=0;at=0;region=nil;sourceKey=nil;transpose(0)
+ dispose();used=false;placed=false;roaming=false;replayPoint=0;zoom=1;offset=0;duration=0;at=0;region=nil;sourceKey=nil;transpose(0)
  let key=Player.traceID(url)
  let hit=Player.traces.object(forKey:key)
  if let hit{replaceTrace(hit.samples)}
@@ -652,7 +684,7 @@ class Player: ObservableObject {
  DispatchQueue.global(qos:.userInitiated).async{
  func extract(_ args:[String])->Data{
  let p=Process(),pipe=Pipe()
- p.executableURL=URL(fileURLWithPath:"/opt/homebrew/bin/ffmpeg")
+ p.executableURL=tool("ffmpeg")
  p.arguments=["-nostdin","-v","error","-protocol_whitelist","file,pipe","-i",url.path]+args+["pipe:1"]
  p.standardOutput=pipe;p.standardError=FileHandle.nullDevice
  do{try p.run()}catch{return Data()}
@@ -669,7 +701,7 @@ class Player: ObservableObject {
  af=nil
  src=fm.temporaryDirectory.appendingPathComponent("Turnaround-"+UUID().uuidString+".caf")
  let p=Process()
- p.executableURL=URL(fileURLWithPath:"/opt/homebrew/bin/ffmpeg")
+ p.executableURL=tool("ffmpeg")
  p.arguments=["-nostdin","-v","error","-protocol_whitelist","file,pipe","-i",url.path,"-map","0:a:0","-vn","-ac","2","-c:a","pcm_f32le",src.path]
  do{try p.run();p.waitUntilExit();if p.terminationStatus==0{af=try? AVAudioFile(forReading:src)}}catch{}
  }
@@ -718,22 +750,35 @@ struct TrimZones:Equatable {
 struct PointerSurface:NSViewRepresentable {
  var zones:TrimZones?=nil
  var scaling:((Double,Double)->Void)?=nil
+ var panning:((Double)->Void)?=nil
+ /// Points beside the picture that still count as its edge.
+ var gutter:CGFloat=0
+ var cursor:NSCursor?=nil
  let handle:(CGPoint,CGPoint,Bool,Int)->Void
  class Surface:NSView {
  var zones:TrimZones?{didSet{if oldValue != zones{window?.invalidateCursorRects(for:self)}}}
  override func resetCursorRects(){
  super.resetCursorRects()
+ if let cursor{addCursorRect(bounds,cursor:cursor)}
  guard let zones else{return}
- for x in [zones.left,zones.right] where x>=0 && x<=bounds.width{
+ for x in [zones.left,zones.right] where x>=0 && x<=bounds.width-2*gutter{
  for (radius,h) in [(CGFloat(6),bounds.height),(15,15)]{
- addCursorRect(bounds.intersection(CGRect(x:x-radius,y:0,width:2*radius,height:h)),cursor:.resizeLeftRight)
+ addCursorRect(bounds.intersection(CGRect(x:x+gutter-radius,y:0,width:2*radius,height:h)),cursor:.resizeLeftRight)
  }
  }
  }
  var scaling:((Double,Double)->Void)?
+ var gutter:CGFloat=0
+ var cursor:NSCursor?
+ private func spot(_ e:NSEvent)->CGPoint{var p=convert(e.locationInWindow,from:nil);p.x-=gutter;return p}
  override func magnify(with event:NSEvent){
- let pt=convert(event.locationInWindow,from:nil)
- scaling?(max(0.1,1+event.magnification),min(1,max(0,pt.x/max(1,bounds.width))))
+ scaling?(max(0.1,1+event.magnification),min(1,max(0,spot(event).x/max(1,bounds.width-2*gutter))))
+ }
+ var panning:((Double)->Void)?
+ override func scrollWheel(with event:NSEvent){
+ let x=event.scrollingDeltaX*(event.hasPreciseScrollingDeltas ? 1:10)
+ guard let panning,abs(event.scrollingDeltaX)>abs(event.scrollingDeltaY) else{if panning==nil{super.scrollWheel(with:event)};return}
+ panning(-x/max(1,bounds.width-2*gutter))
  }
  var send:((CGPoint,CGPoint,Bool,Int)->Void)?
  var origin=CGPoint.zero
@@ -741,14 +786,14 @@ struct PointerSurface:NSViewRepresentable {
  override var isFlipped:Bool{true}
  override func acceptsFirstMouse(for event:NSEvent?)->Bool{true}
  override func mouseDown(with e:NSEvent){
- window?.makeFirstResponder(nil);origin=convert(e.locationInWindow,from:nil);clicks=e.clickCount
+ window?.makeFirstResponder(nil);origin=spot(e);clicks=e.clickCount
  send?(origin,origin,false,clicks)
  }
- override func mouseDragged(with e:NSEvent){send?(origin,convert(e.locationInWindow,from:nil),false,clicks)}
- override func mouseUp(with e:NSEvent){send?(origin,convert(e.locationInWindow,from:nil),true,clicks)}
+ override func mouseDragged(with e:NSEvent){send?(origin,spot(e),false,clicks)}
+ override func mouseUp(with e:NSEvent){send?(origin,spot(e),true,clicks)}
  }
- func makeNSView(context:Context)->Surface{let v=Surface();v.scaling=scaling;v.zones=zones;v.send=handle;return v}
- func updateNSView(_ v:Surface,context:Context){v.scaling=scaling;v.zones=zones;v.send=handle}
+ func makeNSView(context:Context)->Surface{let v=Surface();updateNSView(v,context:context);return v}
+ func updateNSView(_ v:Surface,context:Context){v.gutter=gutter;v.cursor=cursor;v.scaling=scaling;v.panning=panning;v.zones=zones;v.send=handle}
 }
 struct Wave:View,Animatable{
  // Interpolate the two endpoints together so the pin stays at the same screen x.
@@ -772,6 +817,9 @@ struct Wave:View,Animatable{
  @State var scrub=false
  @State var tracking=false
  let amber=Color(hex:0xffb26b)
+ /// The space at both ends inside the frame. A click there means the very beginning or the very end.
+ static let gutter:CGFloat=8
+ private struct Gutters:Shape{let width:CGFloat;func path(in r:CGRect)->Path{Path(r.insetBy(dx:-width,dy:0))}}
  var body:some View{
  GeometryReader{box in
  let w=max(1,box.size.width),d=max(0.00001,p.duration)*span,begin=start*p.duration
@@ -859,7 +907,7 @@ struct Wave:View,Animatable{
  }
  }
  }
- PointerSurface(zones:zones,scaling:{factor,fraction in p.scale(factor,fraction)}){origin,pos,ended,_ in
+ PointerSurface(zones:zones,scaling:{factor,fraction in p.scale(factor,fraction)},panning:{p.pan($0)},gutter:Self.gutter){origin,pos,ended,_ in
  guard p.duration>0 else{return}
  if !tracking{
  tracking=true
@@ -869,7 +917,8 @@ struct Wave:View,Animatable{
  if let side=edge,let original=p.region,let zones{
  let resized=zones.resized(original,side:side,delta:(pos.x-origin.x)*d/w,duration:p.duration)
  if ended{
- if abs(pos.x-origin.x)>0.1{p.resize(resized)}
+ if abs(pos.x-origin.x)>2{p.resize(resized)}
+ else{p.seek(begin+max(0,min(d,pos.x*d/w)))} // only a click
  draft=nil;edge=nil;tracking=false;scrub=false;hoverEdge=nil
  }else{draft=resized}
  return
@@ -882,14 +931,14 @@ struct Wave:View,Animatable{
  }else if scrub{p.hold(b)}
  else if abs(pos.x-origin.x)>2{draft=min(a,b)...max(a,b)}
  }
- .frame(width:w,height:height+(14*expansion))
+ .frame(width:w+2*Self.gutter,height:height+(14*expansion)).offset(x:-Self.gutter)
  .onContinuousHover{phase in
  switch phase{
- case .active(let pt):hoverEdge=zones?.hit(pt);hoverX=pt.x
+ case .active(let pt):let x=pt.x-Self.gutter;hoverEdge=zones?.hit(CGPoint(x:x,y:pt.y));hoverX=min(w,max(0,x))
  case .ended:hoverEdge=nil;hoverX=nil
  }
  }
- .help(hoverEdge != nil ? "Drag to move the edge of the loop":p.studio ? "Pinch to zoom · Click to move the playhead · Drag to select a loop":"Click or drag to move the playhead")
+ .help(hoverEdge != nil ? "Drag to move the edge of the loop":p.studio ? "Pinch to zoom · Swipe with two fingers to move along · Click to move the playhead · Drag to select a loop":"Click or drag to move the playhead")
  if let hoverX,p.duration>0,!tracking,hoverEdge==nil{
  let ms=Int((1000*min(p.duration,begin+max(0,min(1,hoverX/w))*d)).rounded())
  Group{
@@ -903,7 +952,7 @@ struct Wave:View,Animatable{
  if !p.marks.isEmpty && p.duration>0{
  TapeLayer(player:p,width:w,top:14*expansion,bottom:height+(14*expansion),begin:begin,span:d)
  }
- }.frame(width:w,height:box.size.height,alignment:.topLeading).clipped()
+ }.frame(width:w,height:box.size.height,alignment:.topLeading).clipShape(Gutters(width:Self.gutter))
 
  }
  }
@@ -973,7 +1022,7 @@ struct Deck:View {
  .allowsHitTesting(phase>=0.999)
  }
  }
- Wave(start:player.offset,span:1/player.zoom,expansion:phase,p:player,ink:ivory).frame(minHeight:66,maxHeight:.infinity).padding(.horizontal,8).padding(.vertical,6*(1-phase)).glassPanel().part("wave")
+ Wave(start:player.offset,span:1/player.zoom,expansion:phase,p:player,ink:ivory).frame(minHeight:66,maxHeight:.infinity).padding(.horizontal,Wave.gutter).padding(.vertical,6*(1-phase)).glassPanel().part("wave")
  if wide{
  let opening:CGFloat=min(1,phase*2),lift:CGFloat=opening*10-10
  transport.fixedSize(horizontal:false,vertical:true)
@@ -1246,7 +1295,7 @@ private struct TapeLayer:View{
  .position(x:min(width-40,max(40,x)),y:min(bottom-10,point.y+25))
  }
  }.allowsHitTesting(false)
- PointerSurface{origin,pos,ended,clicks in
+ PointerSurface(panning:{player.pan($0*24/width)}){origin,pos,ended,clicks in
  let dx=pos.x-origin.x
  if ended{
  moving=nil;delta=0

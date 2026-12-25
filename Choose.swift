@@ -275,7 +275,7 @@ struct Chooser:View{
 extension Job{
  static var surroundings:[String:String]{
  var env=ProcessInfo.processInfo.environment
- env["PATH"]="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+ env["PATH"]=(packed.map{$0.path+"/bin:"} ?? "")+"/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
  env["NO_COLOR"]="1";env["COLUMNS"]="220"
  return env
  }

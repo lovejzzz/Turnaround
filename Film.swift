@@ -91,8 +91,8 @@ final class Film{
   var film:Stream?{streams.first{$0.codec_type=="video" && $0.disposition?["attached_pic"] != 1}}
   var sound:Stream?{streams.first{$0.codec_type=="audio"}}
  }
- private static func run(_ tool:String,_ args:[String],_ note:(Process)->Void={_ in})->Data?{
-  let p=Process(),out=Pipe();p.executableURL=URL(fileURLWithPath:"/opt/homebrew/bin/"+tool);p.arguments=args
+ private static func run(_ name:String,_ args:[String],_ note:(Process)->Void={_ in})->Data?{
+  let p=Process(),out=Pipe();p.executableURL=tool(name);p.arguments=args
   p.standardOutput=out;p.standardError=FileHandle.nullDevice;p.standardInput=FileHandle.nullDevice
   do{try p.run()}catch{return nil}
   note(p);let data=out.fileHandleForReading.readDataToEndOfFile();p.waitUntilExit()

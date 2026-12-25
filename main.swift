@@ -27,8 +27,12 @@ let folder:URL={
  }
  return new
 }()
-/// Python with the download tools: made by install.sh, or by the versions called Spotider.
+/// The copy from a disk image brings its tools along; one built with install.sh uses those from Homebrew.
+let packed:URL?={let u=Bundle.main.resourceURL?.appendingPathComponent("tools");return u.flatMap{fm.isExecutableFile(atPath:$0.path+"/bin/ffmpeg") ? $0:nil}}()
+func tool(_ name:String)->URL{packed?.appendingPathComponent("bin/"+name) ?? URL(fileURLWithPath:"/opt/homebrew/bin/"+name)}
+/// Python with the download tools: packed in the app, made by install.sh, or by the versions called Spotider.
 let runtime:URL={
+ if let packed{return packed.appendingPathComponent("python/bin/python3.13")}
  let all=["Turnaround","SpotDLMac"].map{fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/"+$0+"/runtime/bin/python")}
  return all.first{fm.isExecutableFile(atPath:$0.path)} ?? all[0]
 }()
@@ -180,7 +184,7 @@ class Job: ObservableObject {
  proc.environment=Job.surroundings;proc.standardInput=input;proc.standardOutput=out;proc.standardError=out
  do{try fm.createDirectory(at:folder,withIntermediateDirectories:true);try proc.run()}
  catch{self.error=true;status="Couldn’t start the download";detail=error.localizedDescription;return nil}
- control=input;running=true
+ control=input;running=true;Update.refreshNowAndThen()
  return (proc,out)
  }
  /// All is well: the link leaves the field.
@@ -1043,10 +1047,11 @@ class Delegate:NSObject,NSApplicationDelegate {
  let job=Job()
  func applicationDidFinishLaunching(_ notification:Notification){
  // copies made for playing, left behind if the app could not close properly last time
- for file in (try? fm.contentsOfDirectory(at:fm.temporaryDirectory,includingPropertiesForKeys:[.contentModificationDateKey])) ?? [] where ((try? file.resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate) ?? .now)<Date.now-86400 && file.lastPathComponent.range(of:"^(Turnaround|Spotider)-[0-9A-F-]{36}\\.(caf|mp4|spotdl)$",options:.regularExpression) != nil{try? fm.removeItem(at:file)}
+ for file in (try? fm.contentsOfDirectory(at:fm.temporaryDirectory,includingPropertiesForKeys:[.contentModificationDateKey])) ?? [] where ((try? file.resourceValues(forKeys:[.contentModificationDateKey]).contentModificationDate) ?? .now)<Date.now-86400 && file.lastPathComponent.range(of:"^(Turnaround|Spotider)-[0-9A-F-]{36}\\.(caf|mp4|spotdl|dmg)$",options:.regularExpression) != nil{try? fm.removeItem(at:file)}
  let menu=NSMenu(), root=menu.addItem(withTitle:"Turnaround",action:nil,keyEquivalent:""), sub=NSMenu()
  root.submenu=sub
- sub.addItem(withTitle:"About Turnaround",action:#selector(about),keyEquivalent:"").target=self;sub.addItem(.separator())
+ sub.addItem(withTitle:"About Turnaround",action:#selector(about),keyEquivalent:"").target=self
+ sub.addItem(withTitle:"Check for Updates…",action:#selector(update),keyEquivalent:"").target=self;sub.addItem(.separator())
  sub.addItem(withTitle:"Hide Turnaround",action:#selector(NSApplication.hide(_:)),keyEquivalent:"h")
  sub.addItem(withTitle:"Hide Others",action:#selector(NSApplication.hideOtherApplications(_:)),keyEquivalent:"h").keyEquivalentModifierMask=[.command,.option]
  sub.addItem(withTitle:"Show All",action:#selector(NSApplication.unhideAllApplications(_:)),keyEquivalent:"")
@@ -1082,6 +1087,8 @@ class Delegate:NSObject,NSApplicationDelegate {
  switch event.charactersIgnoringModifiers?.lowercased(){
  case "+","=":p.zoomAtPin(2)
  case "-","_":p.zoomAtPin(0.5)
+ case ",","<","，","《":if p.studio{p.nudge(false,fine:event.modifierFlags.contains(.shift))}
+ case ".",">","。","》":if p.studio{p.nudge(true,fine:event.modifierFlags.contains(.shift))}
  case "b":if !event.isARepeat{p.addMark()}
  case "r":if !event.isARepeat{p.replay()}
  case "l":if !event.isARepeat{p.toggleLoop()}
@@ -1094,6 +1101,7 @@ class Delegate:NSObject,NSApplicationDelegate {
  window.center();window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
  DispatchQueue.main.async{self.window.makeFirstResponder(nil)} // the keys are for practising, not for the link field
  remote=Remote(job.player)
+ Update.shared.hold={[weak job] in job?.running==true ? "A song is still downloading. Update when it is done.":nil}
  DispatchQueue.main.asyncAfter(deadline:.now()+1){(self.window as? ChassisWindow)?.flight?.warm()}
  // asked to quit from outside: do it properly, so that nothing is lost
  signal(SIGTERM){_ in}
@@ -1102,6 +1110,11 @@ class Delegate:NSObject,NSApplicationDelegate {
  private var remote:Remote?,termination:DispatchSourceSignal?
  @objc func find(){NotificationCenter.default.post(name:.findSong,object:nil)}
  @objc func about(){window.makeKeyAndOrderFront(nil);(window.contentViewController as? ChassisController)?.bar.wave.show()}
+ @MainActor @objc func update(){
+ window.makeKeyAndOrderFront(nil)
+ if let wave=(window.contentViewController as? ChassisController)?.bar.wave,!wave.open{wave.show()}
+ if case .found=Update.shared.state{}else{Update.shared.check()}
+ }
  @objc func minimize(){if let bar=(window.contentViewController as? ChassisController)?.bar{bar.press(bar.keys[1])}}
  /// ⌘V while no text field has the keyboard.
  @objc func paste(_ sender:Any?){

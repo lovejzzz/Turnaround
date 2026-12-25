@@ -1,6 +1,10 @@
 """What is behind a YouTube channel or a Spotify playlist: one line of JSON for each video or song, as soon as it is known.
 Ends when its input is closed."""
 import json,os,re,sys,threading
+from pathlib import Path
+sys.dont_write_bytecode=True # nothing may be written into the app
+sys.path.insert(0,str(Path(__file__).resolve().parent));import fresh;sys.path.pop(0);fresh.use()
+sys.dont_write_bytecode=False
 kind,url=sys.argv[1:]
 def leave():
     sys.stdin.read()

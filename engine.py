@@ -1,5 +1,9 @@
 """SpotDL 4.6 CLI with native progress and file events."""
 import json,sys
+from pathlib import Path
+sys.dont_write_bytecode=True # nothing may be written into the app
+sys.path.insert(0,str(Path(__file__).resolve().parent));import fresh;sys.path.pop(0);fresh.use()
+sys.dont_write_bytecode=False
 from spotdl.download.progress_handler import SongTracker
 from spotdl.console import console_entry_point
 from spotdl.download.downloader import Downloader

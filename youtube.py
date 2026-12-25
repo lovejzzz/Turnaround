@@ -11,7 +11,8 @@ else:
     (link,mode),cap,ids=sys.argv[1:],0,[]
     links=[link]
 audio=mode=='audio'
-cmd=[sys.executable,'-I','-u','-m','yt_dlp','--ignore-config','--no-playlist','--no-overwrites','--no-simulate','--newline','--no-colors','--concurrent-fragments','4','--progress','--progress-delta','0.5','--print','after_move:@saved %(filepath)j','--output','%(album,title).115B + %(album_artist,artist,channel,uploader|YouTube).100B/%(title).145B [%(id)s] - '+mode+'.%(ext)s','-S',('res:%d'%cap if cap else 'res')+',fps,hdr,vbr,channels,abr,asr','-f','ba/b' if audio else 'bv+ba/b','--embed-metadata']
+start='import sys;sys.dont_write_bytecode=True;sys.path.insert(0,sys.argv.pop(1));import fresh;sys.path.pop(0);fresh.use();sys.dont_write_bytecode=False;import yt_dlp;yt_dlp.main()'
+cmd=[sys.executable,'-I','-u','-c',start,str(Path(__file__).resolve().parent),'--ignore-config','--no-playlist','--no-overwrites','--no-simulate','--newline','--no-colors','--concurrent-fragments','4','--progress','--progress-delta','0.5','--print','after_move:@saved %(filepath)j','--output','%(album,title).115B + %(album_artist,artist,channel,uploader|YouTube).100B/%(title).145B [%(id)s] - '+mode+'.%(ext)s','-S',('res:%d'%cap if cap else 'res')+',fps,hdr,vbr,channels,abr,asr','-f','ba/b' if audio else 'bv+ba/b','--embed-metadata']
 if audio:
     cmd+=['-x','--audio-format','best','--embed-thumbnail']
 else:

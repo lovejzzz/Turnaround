@@ -3,6 +3,14 @@ import SwiftUI
 struct Release{let version,date:String,notes:[String]}
 /// What each version brought, newest first. build.sh stops when the version it builds is missing here.
 let releases:[Release]=[
+ Release(version:"1.65",date:"Dec 25, 2026",notes:[
+  "With a loop, the space bar always starts at the beginning of the loop, unless you have put the playhead somewhere else.",
+  "Swipe with two fingers to move along the waveform when it is zoomed in.",
+  "Change the speed with , and . in steps of 5%, or with ⇧ in steps of 1%. You can also drag the number left or right.",
+  "A click just before the waveform now puts the playhead at the very beginning.",
+  "Check for Updates, in this window and in the menu, brings the newest Turnaround. The YouTube tools renew themselves.",
+  "Title, artist and album of OGG and OPUS files are read.",
+  "Turnaround comes as a disk image with everything it needs inside."]),
  Release(version:"1.62",date:"Dec 23, 2026",notes:[
   "A song you remove from the library leaves the player too. If it is playing, it stays until you pause it or it ends.",
   "The app no longer opens with a song you removed."]),
@@ -87,6 +95,7 @@ final class WaveKey:NSButton,NSPopoverDelegate{
  private var hovered=false{didSet{needsDisplay=true}}
  private var area:NSTrackingArea?
  private var about:NSPopover?
+ var open:Bool{about != nil}
  /// The click that closed the window must not open it again.
  private var closing:TimeInterval = -1
  private var pressed:NSEvent?
@@ -181,6 +190,7 @@ struct About:View{
      Image(systemName:"chevron.right").font(.system(size:10,weight:.bold)).foregroundStyle(ivory.opacity(0.62))
     }.foregroundStyle(ivory).padding(.horizontal,13).frame(height:38).glassPanel().contentShape(Rectangle())
    }.buttonStyle(.plain).help("See what changed in each version").accessibilityLabel("Version "+version+", what’s new")
+   UpdateRow(ivory:ivory)
    Text("Made by Tian Xing").font(.system(size:13,weight:.semibold)).engraved().padding(.vertical,2)
   }.onAppear{grown=true}
  }

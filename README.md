@@ -2,7 +2,7 @@
 
 A practice player for musicians, for the Mac. Slow a solo down, loop the hard bars, change the key, and learn it by ear.
 
-**[How the slow-down works](#how-the-slow-down-works)** · **[Install](#before-you-install)** · **[Using it](#using-it)**
+**[How the slow-down works](#how-the-slow-down-works)** · **[Install](#install-from-the-disk-image)** · **[Using it](#using-it)**
 
 ![Turnaround in full screen: the library, the speed dial at 50% and a loop in the waveform](docs/turnaround.jpg)
 
@@ -76,6 +76,18 @@ It works from the finished recording, not from separate instruments. A soft or s
 
 <sub>About the comparison: the phrase was synthesized for this page, and one phrase is not a listening test. "Textbook" is a plain phase vocoder with one window of 93 ms and every frequency handled on its own; it is not the method macOS uses. Build-up is the time from 10% to 90% of an attack's peak, measured on the rapid changes in the sound.</sub>
 
+## Install from the disk image
+
+The short way. You need a Mac with Apple silicon (M1 or later) and macOS 14 or later, nothing else.
+
+1. Download the `.dmg` from the [latest release](https://github.com/lovejzzz/Turnaround/releases/latest).
+2. Open it and drag **Turnaround** to **Applications**.
+3. Open Turnaround. The first time, macOS stops it, because Apple hasn't checked it. Go to **System Settings → Privacy & Security**, scroll down and press **Open Anyway**.
+
+From then on, **Turnaround → Check for Updates…** brings new versions.
+
+The rest of this chapter is for building it yourself.
+
 ## Before you install
 
 You need:
@@ -87,7 +99,7 @@ You need:
 
 Turnaround is built on your own Mac from the source in this repository. The script does the work; it takes a few minutes.
 
-## Install
+## Build and install
 
 Open **Terminal** (in Applications → Utilities) and run these steps one at a time.
 
@@ -127,7 +139,9 @@ If you can't write to `/Applications`, for example on a work computer, install i
 
 ## Update
 
-In the `Turnaround` folder you cloned:
+In the app, press **Check for Updates…** in the Turnaround menu, or in the window behind the wave in the title bar. It puts the newest disk image in place, also of a copy you built yourself.
+
+To build the new version instead, in the `Turnaround` folder you cloned:
 
 ```bash
 git pull && ./install.sh
@@ -140,7 +154,7 @@ Your music and practice records are kept.
 1. Drop an audio or video file on the window, or paste a link and press **Download**.
 2. Press the space bar to play.
 3. Go to full screen (⌃⌘F). That is where you practice: the speed dial, transpose, loop and the large waveform are there.
-4. Turn the dial to slow down, and press **L** to loop from where you are.
+4. Turn the dial, or drag its number left or right, to slow down. Press **L** to loop from where you are. With a loop, the space bar always starts at its beginning, unless you put the playhead somewhere else.
 5. Press **Mark**, beside the zoom, to mark the place you hear. Click a mark to go there, drag it to move it, double-click it to remove it.
 
 | Key | What it does |
@@ -148,9 +162,10 @@ Your music and practice records are kept.
 | Space | Play or pause |
 | ← → | Move 1 second (with ⇧, 0.1 second) |
 | L | Loop on or off (in full screen) |
+| , . | Slower or faster by 5% (with ⇧, 1%), in full screen |
 | B | Mark this place |
 | R | Play again from where you started |
-| + − | Zoom the waveform |
+| + − | Zoom the waveform (then swipe with two fingers to move along) |
 | ⌘F | Search the library |
 | ⌃⌘F | Full screen |
 
@@ -172,13 +187,7 @@ You can also drag the record to scratch. The knob at the top right changes the l
 
 **`xcrun: error` or `swiftc` not found.** The Command Line Tools are missing or damaged. Run `xcode-select --install`, or `sudo xcode-select --reset` if they are already installed.
 
-**YouTube downloads stop working.** YouTube changes often, and yt-dlp follows with updates. Get the newest one:
-
-```bash
-uv pip install --upgrade yt-dlp --python ~/"Library/Application Support/Turnaround/runtime/bin/python"
-```
-
-Running `./install.sh` again puts back the version Turnaround was tested with.
+**YouTube downloads stop working.** YouTube changes often, and yt-dlp follows with updates. Turnaround looks for a new yt-dlp once a day when you download something, and whenever you press **Check for Updates…**. Do that, then try again.
 
 **A Spotify song is not found.** Turnaround looks for the same song on YouTube Music, because Spotify itself doesn't allow downloads. Some songs aren't there.
 
