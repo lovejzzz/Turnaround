@@ -3,6 +3,10 @@ import SwiftUI
 struct Release{let version,date:String,notes:[String]}
 /// What each version brought, newest first. build.sh stops when the version it builds is missing here.
 let releases:[Release]=[
+ Release(version:"1.66",date:"Dec 25, 2026",notes:[
+  "The left end of the waveform is always the very beginning of the song, also when you have zoomed in close to it.",
+  "The speed and volume numbers can be dragged up and down, or left and right.",
+  "The edges of a loop are easier to take hold of, and the pointer turns into a double arrow over them."]),
  Release(version:"1.65",date:"Dec 25, 2026",notes:[
   "With a loop, the space bar always starts at the beginning of the loop, unless you have put the playhead somewhere else.",
   "Swipe with two fingers to move along the waveform when it is zoomed in.",

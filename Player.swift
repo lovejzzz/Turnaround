@@ -736,10 +736,11 @@ extension Color{
 struct TrimZones:Equatable {
  let left:CGFloat,right:CGFloat,width:CGFloat
  func hit(_ pt:CGPoint)->Int?{
- let limit:CGFloat=pt.y<15 ? 15:6
- let a=(0...width).contains(left) ? abs(pt.x-left):CGFloat.infinity
- let b=(0...width).contains(right) ? abs(pt.x-right):CGFloat.infinity
- return min(a,b)<=limit ? (a<=b ? 0:1):nil
+ // easy to take from outside; inside a short loop some room is left for clicks
+ let outer:CGFloat=pt.y<15 ? 18:14,inner=pt.y<15 ? outer:min(outer,max(4,(right-left)*0.3))
+ func off(_ d:CGFloat,_ seen:Bool)->CGFloat{seen && d>=(-outer) && d<=inner ? abs(d):.infinity}
+ let a=off(pt.x-left,(0...width).contains(left)),b=off(right-pt.x,(0...width).contains(right))
+ return min(a,b)<CGFloat.infinity ? (a<=b ? 0:1):nil
  }
  func resized(_ range:ClosedRange<Double>,side:Int,delta:CGFloat,duration:Double)->ClosedRange<Double>{
  let gap=min(0.1,range.upperBound-range.lowerBound)
@@ -756,17 +757,31 @@ struct PointerSurface:NSViewRepresentable {
  var cursor:NSCursor?=nil
  let handle:(CGPoint,CGPoint,Bool,Int)->Void
  class Surface:NSView {
- var zones:TrimZones?{didSet{if oldValue != zones{window?.invalidateCursorRects(for:self)}}}
- override func resetCursorRects(){
- super.resetCursorRects()
- if let cursor{addCursorRect(bounds,cursor:cursor)}
- guard let zones else{return}
- for x in [zones.left,zones.right] where x>=0 && x<=bounds.width-2*gutter{
- for (radius,h) in [(CGFloat(6),bounds.height),(15,15)]{
- addCursorRect(bounds.intersection(CGRect(x:x+gutter-radius,y:0,width:2*radius,height:h)),cursor:.resizeLeftRight)
+ var zones:TrimZones?
+ // Cursor rectangles do not hold inside SwiftUI, which puts its arrow back; so the mouse is followed.
+ private var area:NSTrackingArea?
+ private var shaped=false
+ private var grip:NSCursor? // kept while the button is down
+ override func updateTrackingAreas(){
+ super.updateTrackingAreas()
+ if let area{removeTrackingArea(area)}
+ let new=NSTrackingArea(rect:.zero,options:[.mouseMoved,.mouseEnteredAndExited,.cursorUpdate,.activeInKeyWindow,.inVisibleRect],owner:self)
+ addTrackingArea(new);area=new
  }
+ func shape(at p:CGPoint)->NSCursor?{zones?.hit(p) != nil ? .resizeLeftRight:cursor}
+ private func point(_ e:NSEvent){
+ guard cursor != nil || zones != nil || shaped else{return}
+ let top=window?.contentView.flatMap{v in v.hitTest(v.superview?.convert(e.locationInWindow,from:nil) ?? e.locationInWindow)}
+ if top===self,let c=shape(at:spot(e)){
+ c.set();shaped=true
+ DispatchQueue.main.async{[weak self] in if self?.shaped==true{c.set()}} // after SwiftUI has had its say
+ }else if shaped{shaped=false;NSCursor.arrow.set()}
  }
- }
+ override func mouseMoved(with e:NSEvent){super.mouseMoved(with:e);point(e)}
+ override func mouseEntered(with e:NSEvent){super.mouseEntered(with:e);point(e)}
+ override func cursorUpdate(with e:NSEvent){point(e);if !shaped{super.cursorUpdate(with:e)}}
+ override func mouseExited(with e:NSEvent){super.mouseExited(with:e);if shaped,NSEvent.pressedMouseButtons==0{shaped=false;NSCursor.arrow.set()}}
+ override func viewDidMoveToWindow(){super.viewDidMoveToWindow();if window==nil,shaped{shaped=false;NSCursor.arrow.set()}}
  var scaling:((Double,Double)->Void)?
  var gutter:CGFloat=0
  var cursor:NSCursor?
@@ -786,11 +801,11 @@ struct PointerSurface:NSViewRepresentable {
  override var isFlipped:Bool{true}
  override func acceptsFirstMouse(for event:NSEvent?)->Bool{true}
  override func mouseDown(with e:NSEvent){
- window?.makeFirstResponder(nil);origin=spot(e);clicks=e.clickCount
+ window?.makeFirstResponder(nil);origin=spot(e);clicks=e.clickCount;grip=shape(at:origin);if let grip{grip.set();shaped=true}
  send?(origin,origin,false,clicks)
  }
- override func mouseDragged(with e:NSEvent){send?(origin,spot(e),false,clicks)}
- override func mouseUp(with e:NSEvent){send?(origin,spot(e),true,clicks)}
+ override func mouseDragged(with e:NSEvent){grip?.set();send?(origin,spot(e),false,clicks)}
+ override func mouseUp(with e:NSEvent){grip=nil;send?(origin,spot(e),true,clicks)}
  }
  func makeNSView(context:Context)->Surface{let v=Surface();updateNSView(v,context:context);return v}
  func updateNSView(_ v:Surface,context:Context){v.gutter=gutter;v.cursor=cursor;v.scaling=scaling;v.panning=panning;v.zones=zones;v.send=handle}
@@ -819,6 +834,11 @@ struct Wave:View,Animatable{
  let amber=Color(hex:0xffb26b)
  /// The space at both ends inside the frame. A click there means the very beginning or the very end.
  static let gutter:CGFloat=8
+ /// The moment at a place in the picture. A hair's breadth is a tenth of a second when a whole song is shown, so the first
+ /// points are the very beginning, also when just a little of it is hidden on the left.
+ static func moment(_ x:Double,_ width:Double,_ begin:Double,_ shown:Double)->Double{
+ x<=3 && begin<=shown*0.15 ? 0:begin+max(0,min(shown,x*shown/width))
+ }
  private struct Gutters:Shape{let width:CGFloat;func path(in r:CGRect)->Path{Path(r.insetBy(dx:-width,dy:0))}}
  var body:some View{
  GeometryReader{box in
@@ -901,8 +921,8 @@ struct Wave:View,Animatable{
  t.move(to:CGPoint(x:x+shift-6,y:2));t.addLine(to:CGPoint(x:x+shift+6,y:2));t.addLine(to:CGPoint(x:x,y:14));t.closeSubpath()
  }.fill(active==side ? .white:amber).allowsHitTesting(false)
  Group{
- Rectangle().fill(amber.opacity(0.22)).frame(width:9,height:max(0,height-6)).offset(x:x-4.5,y:17).allowsHitTesting(false).opacity(active==side ? 1:0).animation(reduceMotion ? nil:.easeOut(duration:0.14),value:active==side)
- Rectangle().fill(Color.white).frame(width:1.6,height:max(0,height-6)).offset(x:x-0.8,y:17).allowsHitTesting(false).opacity(active==side ? 1:0).animation(reduceMotion ? nil:.easeOut(duration:0.14),value:active==side)
+ Rectangle().fill(amber.opacity(0.26)).frame(width:18,height:max(0,height-6)).offset(x:x-9,y:17).allowsHitTesting(false).opacity(active==side ? 1:0).animation(reduceMotion ? nil:.easeOut(duration:0.14),value:active==side)
+ Rectangle().fill(Color.white).frame(width:3,height:max(0,height-6)).offset(x:x-1.5,y:17).allowsHitTesting(false).opacity(active==side ? 1:0).animation(reduceMotion ? nil:.easeOut(duration:0.14),value:active==side)
  }
  }
  }
@@ -918,13 +938,13 @@ struct Wave:View,Animatable{
  let resized=zones.resized(original,side:side,delta:(pos.x-origin.x)*d/w,duration:p.duration)
  if ended{
  if abs(pos.x-origin.x)>2{p.resize(resized)}
- else{p.seek(begin+max(0,min(d,pos.x*d/w)))} // only a click
+ else{p.seek(Self.moment(pos.x,w,begin,d))} // only a click
  draft=nil;edge=nil;tracking=false;scrub=false;hoverEdge=nil
  }else{draft=resized}
  return
  }
  if p.studio && origin.y<14{tracking=false;return}
- let a=begin+max(0,min(d,origin.x*d/w)),b=begin+max(0,min(d,pos.x*d/w))
+ let a=Self.moment(origin.x,w,begin,d),b=Self.moment(pos.x,w,begin,d)
  if ended{
  if !scrub && abs(pos.x-origin.x)>2 && abs(a-b)>=0.1{p.loop(a,b)}else{p.seek(b)}
  tracking=false;draft=nil;scrub=false
@@ -940,7 +960,7 @@ struct Wave:View,Animatable{
  }
  .help(hoverEdge != nil ? "Drag to move the edge of the loop":p.studio ? "Pinch to zoom · Swipe with two fingers to move along · Click to move the playhead · Drag to select a loop":"Click or drag to move the playhead")
  if let hoverX,p.duration>0,!tracking,hoverEdge==nil{
- let ms=Int((1000*min(p.duration,begin+max(0,min(1,hoverX/w))*d)).rounded())
+ let ms=Int((1000*min(p.duration,Self.moment(hoverX,w,begin,d))).rounded())
  Group{
  Rectangle().fill(ivory.opacity(0.65)).frame(width:1,height:height).position(x:hoverX,y:height/2+(p.studio ? 14:0))
  Text(String(format:"%d:%02d.%03d",ms/60000,(ms/1000)%60,ms%1000))

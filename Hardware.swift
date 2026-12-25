@@ -290,28 +290,36 @@ struct Hardware:View{
  .scaleEffect(width/500,anchor:.center).frame(width:width,height:width*0.4)
  }
 }
+/// Over a number: a drag up or right makes it larger, down or left smaller. A click does something else.
+struct NumberDrag:View{
+ let value:()->Int,range:ClosedRange<Int>
+ let set:(Int)->Void,click:()->Void
+ @State private var held:Int? // the number when it was taken hold of
+ @State private var way:Axis? // as the drag began; it keeps to that
+ var body:some View{
+ PointerSurface(cursor:.openHand){origin,pos,ended,_ in
+ let base=held ?? value(),dx=pos.x-origin.x,up=origin.y-pos.y
+ held=base;if way==nil,max(abs(dx),abs(up))>3{way=abs(dx)>abs(up) ? .horizontal:.vertical}
+ if let way{
+ let new=min(range.upperBound,max(range.lowerBound,base+Int(((way == .horizontal ? dx:up)*(NSEvent.modifierFlags.contains(.shift) ? 0.1:0.5)).rounded())))
+ if new != value(){set(new)}
+ }else if ended{click()}
+ if ended{held=nil;way=nil}
+ }
+ }
+}
 struct Dial:View{
  @ObservedObject var p:Player
  let wide:Bool
  @AppStorage("titaniumHardware") var kind=3
  @State var show=false
  @State private var drag:DialDrag?
- @State private var held:Int? // the speed when the number was taken hold of
- @State private var slid=false
  var width:CGFloat{wide ? 265:198}
  var body:some View{
  Hardware(kind:kind,speed:p.speed,width:width)
  .overlay{
  HStack(spacing:0){
- PointerSurface(cursor:.resizeLeftRight){origin,pos,ended,_ in
- let base=held ?? p.speed,dx=pos.x-origin.x
- held=base;if abs(dx)>3{slid=true}
- if slid{
- let speed=min(200,max(10,base+Int((dx*(NSEvent.modifierFlags.contains(.shift) ? 0.1:0.5)).rounded())))
- if speed != p.speed{p.rate(speed)}
- }else if ended{show=true}
- if ended{held=nil;slid=false}
- }.frame(width:width*0.61,height:width*0.4).help("Drag left or right to change the speed · Hold ⇧ for fine control · Click to choose a speed panel")
+ NumberDrag(value:{p.speed},range:10...200,set:p.rate){show=true}.frame(width:width*0.61,height:width*0.4).help("Drag up or down, or left and right, to change the speed · Hold ⇧ for fine control · Click to choose a speed panel")
  .accessibilityElement().accessibilityLabel("Speed").accessibilityValue(String(p.speed)+"%").accessibilityAddTraits(.isButton).accessibilityHint("Opens the speed panels")
  .accessibilityAction{show=true}.accessibilityAdjustableAction{p.nudge($0 == .increment,fine:false)}
  PointerSurface{origin,pos,ended,clicks in
@@ -337,8 +345,9 @@ struct FaderBank:View{
  var body:some View{
  MixerFace(p:p,kind:mixer)
  .overlay(alignment:.leading){
- Button{show=true}label:{Color.clear.frame(width:82,height:94).contentShape(Rectangle())}
- .buttonStyle(.plain).help("Choose a volume and transpose panel").accessibilityLabel("Choose a volume and transpose panel · "+names[mixer])
+ NumberDrag(value:{p.volume},range:0...100,set:p.setVolume){show=true}.frame(width:82,height:94)
+ .help("Drag up or down, or left and right, to change the volume · Hold ⇧ for fine control · Click to choose a volume and transpose panel")
+ .accessibilityElement().accessibilityLabel("Choose a volume and transpose panel · "+names[mixer]).accessibilityAddTraits(.isButton).accessibilityAction{show=true}
  }
  .popover(isPresented:$show){PanelPicker(p:p,mixerTab:true)}
  }
