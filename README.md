@@ -82,7 +82,7 @@ The short way. You need a Mac with Apple silicon (M1 or later) and macOS 14 or l
 
 1. Download the `.dmg` from the [latest release](https://github.com/lovejzzz/Turnaround/releases/latest).
 2. Open it and drag **Turnaround** to **Applications**.
-3. Open Turnaround. The first time, macOS stops it, because Apple hasn't checked it. Go to **System Settings → Privacy & Security**, scroll down and press **Open Anyway**.
+3. Open Turnaround. The first time, macOS asks whether you want to open an app from the internet: press **Open**. Apple has checked the disk image and the app for malicious software.
 
 From then on, **Turnaround → Check for Updates…** brings new versions.
 

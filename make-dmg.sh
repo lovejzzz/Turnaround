@@ -31,9 +31,7 @@ xargs -0 codesign -f -s "$who" --options runtime $stamp < work/code.list 2>/dev/
 codesign -f -s "$who" --options runtime $stamp --entitlements work/jit.plist "$tools/bin/deno" "$tools/python/bin/python3.13" 2>/dev/null
 codesign -f -s "$who" --options runtime $stamp "$app"
 codesign --verify --deep --strict "$app"
-ln -s /Applications work/dmg/Applications
-rm -f "work/Turnaround-$v.dmg"
-hdiutil create -quiet -volname Turnaround -srcfolder work/dmg -fs HFS+ -format ULFO "work/Turnaround-$v.dmg"
+cover/pack.sh "$app" "work/Turnaround-$v.dmg"
 [ "$who" = - ] || codesign -s "$who" --timestamp "work/Turnaround-$v.dmg"
 rm -rf work/dmg work/jit.plist work/code.list
 ls -lh "work/Turnaround-$v.dmg"
