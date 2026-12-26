@@ -465,6 +465,24 @@ struct GraphiteButtonFace:View{
  }.frame(height:40).shadow(color:.white.opacity(0.48),radius:0.55,y:0.65)
  }
 }
+/// What the sound of a YouTube video is saved as.
+enum Sound{
+ static let formats=["mp3","flac","m4a","opus","ogg","wav"]
+ static let all=[""]+formats
+ static func name(_ f:String)->String{formats.contains(f) ? f.uppercased():"Original"}
+ static func kind(audio:Bool,_ f:String)->String{!audio ? "video":formats.contains(f) ? "audio."+f:"audio"}
+ static let help="Original keeps the sound exactly as YouTube has it, as Opus or M4A. The others are made from it: no better, but they open in more places."
+}
+struct FormatMenu<Items:View>:View{
+ let text:String
+ var width:CGFloat=100
+ @Environment(\.caseID) private var id
+ @ViewBuilder let items:()->Items
+ var body:some View{
+ Menu{items()}label:{HStack(spacing:4){Text(text).tracking(text=="Original" ? 0:1).lineLimit(1);Spacer(minLength:0);Image(systemName:"chevron.down")}.foregroundStyle(CaseStyle(id).text).padding(.horizontal,12).frame(width:width+8,height:36).glassPanel()}
+ .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().frame(width:width,height:36).glassPanel()
+ }
+}
 struct GraphiteDownload:ButtonStyle {
  let hovered:Bool
  let ready:Bool
@@ -476,6 +494,7 @@ struct GraphiteDownload:ButtonStyle {
  .animation(reduceMotion ? nil:.easeOut(duration:0.14),value:running && hovered)
  .shadow(color:.black.opacity(0.9),radius:0.45,y:0.7)
  .offset(y:configuration.isPressed ? 1.1:-1)
+ .padding(.horizontal,38) // clear of the lamp at the left and the ribs at the right
  .frame(maxWidth:.infinity,minHeight:40)
  .background{
  TimelineView(.animation(minimumInterval:1.0/30,paused:!running || reduceMotion)){ctx in
@@ -653,12 +672,13 @@ struct Panel:View {
  @AppStorage("format") var format="mp3"
  @State var show=false
  @State var mode="video"
+ @AppStorage("youtubeFormat") var sound="" // empty: the sound as YouTube has it
  @AppStorage("noir") var noir=true
  let style=1
  var done:Bool{job.ready && !job.error && !job.running}
  @State private var choosing:Collection?
  private var many:Collection?{collection(job.link)}
- private func download(){if let many{linking=false;choosing=many}else{job.start(yt ? mode:format)}}
+ private func download(){if let many{linking=false;choosing=many}else{job.start(yt ? Sound.kind(audio:mode=="audio",sound):format)}}
  var yt:Bool{youtube(job.link) != nil}
  var green:Color{ivory}
  @State private var fileTarget=false
@@ -735,14 +755,18 @@ struct Panel:View {
  sourceField(progress,inputHeight-(inputHeight-32)*compression).part("link")
  HStack(spacing:12){
  if yt{
- SlotSwitch(name:"Download type",choices:[("video","Video"),("audio","Audio Only")],value:$mode).disabled(job.running).part("type")
+ SlotSwitch(name:"Download type",choices:[("video","Video"),("audio","Audio Only")],value:$mode,width:160).disabled(job.running).part("type")
+ if mode=="audio"{
+ FormatMenu(text:Sound.name(sound),width:88){ForEach(Sound.all,id:\.self){f in Button(Sound.name(f)){sound=f}}}
+ .help(Sound.help).accessibilityLabel("Format, \(Sound.name(sound))").disabled(job.running).part("format")
+ }
  }else{
  HStack(spacing:12){
  Text("Format").font(.system(size:12,weight:.semibold)).engraved().padding(.leading,6)
  if let file=job.local{
  Text(file.pathExtension.uppercased()).tracking(1).foregroundStyle(ivory).frame(width:100,height:36).glassPanel()
  }else{
- Menu{ForEach(["mp3","flac","m4a","opus","ogg","wav"],id:\.self){f in Button(f.uppercased()){format=f}}}label:{HStack{Text(format.uppercased()).tracking(1);Spacer();Image(systemName:"chevron.down")}.foregroundStyle(ivory).padding(.horizontal,12).frame(width:108,height:36).glassPanel()}.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().frame(width:100,height:36).glassPanel().disabled(job.running)
+ FormatMenu(text:format.uppercased()){ForEach(Sound.formats,id:\.self){f in Button(f.uppercased()){format=f}}}.disabled(job.running)
  }
  }.disabled(!job.canFormat).saturation(job.canFormat || job.local != nil ? 1:0).opacity(job.canFormat || job.local != nil ? 1:0.52).part("format")
  }
@@ -810,6 +834,10 @@ struct Panel:View {
  NSApp.keyWindow?.makeFirstResponder(nil)
  if !job.running{job.local=nil;job.added=nil;job.link="";job.videoURL=nil;job.ready=false;job.status=""}
  job.player.load(entry.name,autoplay:true,fromStart:true)
+ },trim:{entry in
+ NSApp.keyWindow?.makeFirstResponder(nil)
+ if !job.running{job.local=nil;job.added=nil;job.link="";job.videoURL=nil;job.ready=false;job.status=""}
+ job.player.startTrim(entry.src,recent:entry.name)
  },takeOut:{try job.takeOut($0,of:library)},delete:{try job.delete($0,of:library)})
  }
  var body:some View{
@@ -870,6 +898,7 @@ struct Panel:View {
  gallery=false;entering=false;exiting=false;full=false;oldSize=nil;job.player.mode(false)
  }
  .onChange(of:mode){job.videoURL=nil;job.ready=false;job.status="";job.detail="";job.error=false}
+ .onChange(of:sound){job.videoURL=nil;job.ready=false;job.status="";job.detail="";job.error=false}
  .onChange(of:format){job.videoURL=nil;job.ready=false;job.status="";job.detail="";job.error=false}
  .onChange(of:job.link){old,new in
  if new.count>old.count+1,!job.running,let many{linking=false;choosing=many} // put in at once, not typed
@@ -1092,6 +1121,7 @@ class Delegate:NSObject,NSApplicationDelegate {
  switch event.keyCode{
  case 123:p.seek(p.at-step)
  case 124:p.seek(p.at+step)
+ case 53 where p.trimming != nil:p.cancelTrim()
  default:
  switch event.charactersIgnoringModifiers?.lowercased(){
  case "+","=":p.zoomAtPin(2)

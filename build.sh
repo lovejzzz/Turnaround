@@ -6,7 +6,7 @@ v=$(grep -o "ShortVersionString='[0-9.]*" build.sh | cut -d\' -f2)
 grep -qF "version:\"$v\"" About.swift || { echo "About.swift has no notes for $v"; exit 1; }
 d=work/Turnaround.app/Contents
 mkdir -p "$d/MacOS" "$d/Resources"
-swiftc -O -swift-version 5 -target arm64-apple-macosx14.0 main.swift Player.swift Cinema.swift Library.swift Hardware.swift Remote.swift Flight.swift Film.swift Parts.swift Choose.swift About.swift Update.swift SlowHD/*.swift -o "$d/MacOS/Turnaround"
+swiftc -O -swift-version 5 -target arm64-apple-macosx14.0 main.swift Player.swift Cinema.swift Library.swift Hardware.swift Remote.swift Flight.swift Film.swift Parts.swift Trim.swift Choose.swift About.swift Update.swift SlowHD/*.swift -o "$d/MacOS/Turnaround"
 mkdir -p "$d/Resources/marks"; cp marks/*.png "$d/Resources/marks/"
 mkdir -p "$d/Resources/scenes" "$d/Resources/loops"
 for n in 2 3 4 6 7 8 13 14 15 17 21 22; do
@@ -19,6 +19,6 @@ rm -rf "$d/Resources/dials"; mkdir -p "$d/Resources/dials"; cp dials/*.png dials
 cp fresh.py library.py listing.py runner.py engine.py youtube.py Keyhole.icns "$d/Resources/"
 python3 - <<'PY'
 import plistlib
-plistlib.dump(dict(CFBundleName='Turnaround',CFBundleIdentifier='local.tianxing.spotdlmac',CFBundleExecutable='Turnaround',CFBundleIconFile='Keyhole',CFBundlePackageType='APPL',CFBundleDocumentTypes=[dict(CFBundleTypeName='Audio',CFBundleTypeRole='Viewer',LSHandlerRank='Alternate',LSItemContentTypes=['public.audio','org.xiph.ogg-audio','org.xiph.flac']),dict(CFBundleTypeName='Video',CFBundleTypeRole='Viewer',LSHandlerRank='Alternate',LSItemContentTypes=['public.movie','org.matroska.mkv','org.webmproject.webm'])],CFBundleVersion='68',CFBundleShortVersionString='1.67',CFBundleDevelopmentRegion='en',NSHighResolutionCapable=True),open('work/Turnaround.app/Contents/Info.plist','wb'))
+plistlib.dump(dict(CFBundleName='Turnaround',CFBundleIdentifier='local.tianxing.spotdlmac',CFBundleExecutable='Turnaround',CFBundleIconFile='Keyhole',CFBundlePackageType='APPL',CFBundleDocumentTypes=[dict(CFBundleTypeName='Audio',CFBundleTypeRole='Viewer',LSHandlerRank='Alternate',LSItemContentTypes=['public.audio','org.xiph.ogg-audio','org.xiph.flac']),dict(CFBundleTypeName='Video',CFBundleTypeRole='Viewer',LSHandlerRank='Alternate',LSItemContentTypes=['public.movie','org.matroska.mkv','org.webmproject.webm'])],CFBundleVersion='69',CFBundleShortVersionString='1.68',CFBundleDevelopmentRegion='en',NSHighResolutionCapable=True),open('work/Turnaround.app/Contents/Info.plist','wb'))
 PY
 codesign -fs - work/Turnaround.app

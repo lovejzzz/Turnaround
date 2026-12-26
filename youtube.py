@@ -1,7 +1,8 @@
 import sys,os,subprocess,threading,signal,time,json,re
 from pathlib import Path
-# one video:   youtube.py <link> video|audio
-# many videos: youtube.py --all video|audio <greatest height, 0 for any> <id> <id> …
+# one video:   youtube.py <link> <kind>
+# many videos: youtube.py --all <kind> <greatest height, 0 for any> <id> <id> …
+# kind: video, audio (the sound as YouTube has it) or audio.mp3, audio.flac … (turned into that)
 many=sys.argv[1]=='--all'
 if many:
     mode,cap,ids=sys.argv[2],int(sys.argv[3]),sys.argv[4:]
@@ -10,11 +11,22 @@ if many:
 else:
     (link,mode),cap,ids=sys.argv[1:],0,[]
     links=[link]
+mode,_,want=mode.partition('.')
 audio=mode=='audio'
+turned={'mp3':['mp3','--audio-quality','0'],'flac':['flac','--postprocessor-args','ExtractAudio:-sample_fmt s16'],'m4a':['m4a','--audio-quality','192K'],
+        'opus':['opus','--audio-quality','192K'],'ogg':['vorbis','--audio-quality','192K'],'wav':['wav']}
+if mode not in ('video','audio') or want and (not audio or want not in turned):sys.exit(1)
+if want and not many: # that very file may be here
+    i=re.search(r'(?:v=|youtu\.be/|shorts/|live/|embed/)([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])',link)
+    for path in Path.cwd().glob('*/*.'+want) if i else ():
+        if path.name.endswith('['+i[1]+'] - audio.'+want) and not path.name.startswith('.') and path.stat().st_size:
+            print('@local '+str(path.relative_to(Path.cwd())),flush=True)
+            sys.exit(3)
 start='import sys;sys.dont_write_bytecode=True;sys.path.insert(0,sys.argv.pop(1));import fresh;sys.path.pop(0);fresh.use();sys.dont_write_bytecode=False;import yt_dlp;yt_dlp.main()'
-cmd=[sys.executable,'-I','-u','-c',start,str(Path(__file__).resolve().parent),'--ignore-config','--no-playlist','--no-overwrites','--no-simulate','--newline','--no-colors','--concurrent-fragments','4','--progress','--progress-delta','0.5','--print','after_move:@saved %(filepath)j','--output','%(album,title).115B + %(album_artist,artist,channel,uploader|YouTube).100B/%(title).145B [%(id)s] - '+mode+'.%(ext)s','-S',('res:%d'%cap if cap else 'res')+',fps,hdr,vbr,channels,abr,asr','-f','ba/b' if audio else 'bv+ba/b','--embed-metadata']
+cmd=[sys.executable,'-I','-u','-c',start,str(Path(__file__).resolve().parent),'--ignore-config','--no-playlist','--no-overwrites','--no-simulate','--newline','--no-colors','--concurrent-fragments','4','--progress','--progress-delta','0.5','--print','after_move:@saved %(filepath)j','--output','%(album,title).115B + %(album_artist,artist,channel,uploader|YouTube).100B/'+('.' if want else '')+'%(title).145B [%(id)s] - '+mode+'.%(ext)s','-S',('res:%d'%cap if cap else 'res')+',fps,hdr,vbr,channels,abr,asr','-f',{'m4a':'ba[ext=m4a]/','opus':'ba[acodec=opus]/'}.get(want,'')+'ba/b' if audio else 'bv+ba/b','--embed-metadata']
 if audio:
-    cmd+=['-x','--audio-format','best','--embed-thumbnail']
+    cmd+=['-x','--audio-format']+(turned[want] if want else ['best'])
+    if want!='wav':cmd+=['--embed-thumbnail'] # a WAV file has no place for a picture
 else:
     cmd+=['--merge-output-format','mkv']
 cmd+=['--print','before_dl:@parts %(requested_formats.:.format_id)j']
@@ -36,6 +48,12 @@ def cancel():
 threading.Thread(target=cancel,daemon=True).start()
 def local(line):
     path=Path(json.loads(line[7:])).resolve()
+    if want and path.name.startswith('.') and path.suffix=='.'+want and path.is_file() and path.stat().st_size:
+        # worked on under a hidden name, so that an earlier download of the same video is neither used up nor replaced
+        final=path.with_name(path.name[1:])
+        if final.exists():path.unlink()
+        else:path.rename(final)
+        path=final
     if path.parent.parent==Path.cwd() and path.is_file() and path.stat().st_size:
         return '@local '+str(path.relative_to(Path.cwd()))
 

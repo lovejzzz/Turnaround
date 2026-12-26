@@ -3,6 +3,12 @@ import SwiftUI
 struct Release{let version,date:String,notes:[String]}
 /// What each version brought, newest first. build.sh stops when the version it builds is missing here.
 let releases:[Release]=[
+ Release(version:"1.68",date:"Dec 26, 2026",notes:[
+  "Trim a song: right-click it in the library, drag the two edges and press Done. Trim it in Turnaround only, or trim the file.",
+  "Audio Only from YouTube has a choice of format: Original, MP3, FLAC, M4A, Opus, OGG or WAV. Original keeps the sound as YouTube has it.",
+  "The same choice is there when you download from a YouTube channel or playlist.",
+  "In the small window the arrow on the Download button no longer runs into the lamp.",
+  "A small fader for the volume takes the place of the loudspeaker in the small window."]),
  Release(version:"1.67",date:"Dec 25, 2026",notes:[
   "Every speed dial shows 25, 50, 75 and 100. Click a number and the dial turns there.",
   "In nine of the styles the disc went black at exactly 100%. It stays as it is now.",

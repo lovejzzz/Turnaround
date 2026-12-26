@@ -9,7 +9,7 @@ struct Entry:Decodable,Identifiable{
  let text=title+"\n"+artist+"\n"+album+"\n"+name
  return words.allSatisfy{text.range(of:$0,options:[.caseInsensitive,.diacriticInsensitive,.widthInsensitive]) != nil}
  }
- var time:String{String(format:"%d:%02d",Int(length)/60,Int(length)%60)}
+ var time:String{let s=Int(Trim.of(src).map{min(length,$0.upperBound)-$0.lowerBound} ?? length);return String(format:"%d:%02d",s/60,s%60)}
 }
 class Library:ObservableObject{
  @Published var entries=[Entry]()
@@ -84,7 +84,9 @@ extension Library{
  if fm.fileExists(atPath:file.path){
  let others=(try? fm.contentsOfDirectory(atPath:album.path))?.filter{$0 != ".DS_Store" && $0 != file.lastPathComponent}
  let alone=others?.isEmpty==true && album.deletingLastPathComponent().path==folder.path
+ let part=Trim.of(file)
  try fm.trashItem(at:alone && !keepFolder ? album:file,resultingItemURL:nil)
+ Trim.forget(file,part)
  }
  entries.removeAll{$0.name==entry.name}
  }
@@ -132,6 +134,7 @@ struct Shelf:View{
  @Environment(\.accessibilityReduceMotion) private var reduced
  let wide:Bool
  let pick:(Entry)->Void
+ let trim:(Entry)->Void
  let takeOut:(Entry) throws->Void
  let delete:(Entry) throws->Void
  @State private var doomed:Entry?
@@ -180,6 +183,7 @@ struct Shelf:View{
  if !wide{Spacer(minLength:0)}
  }.padding(12).background(Plate(bottom:wide ? 6:16,lie:.shelf)).part("shelf")
  .onReceive(player.$file.removeDuplicates()){playing=$0}
+ .onReceive(NotificationCenter.default.publisher(for:.trimmed)){_ in library.refresh()}
  .alert("Delete “"+(doomed?.title ?? "")+"”?",isPresented:$asking,presenting:doomed){entry in
  Button("Move to Trash",role:.destructive){attempt("delete",entry,delete)}
  Button("Cancel",role:.cancel){}
@@ -218,6 +222,8 @@ struct Shelf:View{
  .accessibilityLabel(marked ? "Remove from favorites":"Add to favorites")
  }.padding(.leading,8).padding(.trailing,4).frame(height:54).background(ivory.opacity(0.01)).contentShape(Rectangle())
  .contextMenu{
+ Button{trim(row)}label:{Label("Trim…",systemImage:"scissors")}
+ Divider()
  Button{attempt("remove",row,takeOut)}label:{Label("Remove from Library",systemImage:"minus.circle")}
  Button(role:.destructive){doomed=row;asking=true}label:{Label("Delete File…",systemImage:"trash")}
  }

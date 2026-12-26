@@ -15,6 +15,11 @@ private final class Wanted:@unchecked Sendable{
 }
 class Player: ObservableObject {
  @Published var marks=[TapeMark]()
+ @Published var trimming:ClosedRange<Double>? // the whole file is on, with the edges of the trim
+ @Published var trimAsking=false
+ @Published var trimSaving=false
+ @Published var trimProblem=""
+ private var cut=0.0 // where in the file the song begins
  @Published var file:URL?
  @Published var image:NSImage?
  @Published var problem=""
@@ -142,11 +147,11 @@ class Player: ObservableObject {
  fader.outputVolume=1;applyGain()
  }
  // Every song keeps its own place, speed, loop, zoom and key: [at, speed, loop from, loop to, zoom, offset, semitones, key].
- private static func practiceKey(_ url:URL)->String{"practice."+url.path}
+ static func practiceKey(_ url:URL)->String{"practice."+url.path}
  private var kept=[Double]()
  /// Writes down where practice stands, if anything changed. Called every few seconds, so that a crash costs next to nothing.
  func remember(){
- guard let file,duration>0,!holding else{return}
+ guard let file,duration>0,!holding,trimming==nil else{return}
  let from:Double=region?.lowerBound ?? -1,to:Double=region?.upperBound ?? -1,key=Double(sourceKey ?? -1)
  let now:[Double]=[at,Double(speed),from,to,zoom,offset,Double(semitones),key,Double(volume)]
  guard now != kept else{return}
@@ -184,7 +189,7 @@ class Player: ObservableObject {
  /// The song is gone, so nothing is loaded any more. What was practised stays on record, in case it comes back.
  func unload(){
  dispose();ticket=UUID();trackChanged.send(ticket)
- file=nil;kept=[];image=nil;artworkTicket=nil;hasFilm=false;problem="";marks=[];replaceTrace([])
+ file=nil;trimming=nil;trimAsking=false;cut=0;kept=[];image=nil;artworkTicket=nil;hasFilm=false;problem="";marks=[];replaceTrace([])
  used=false;placed=false;roaming=false;replayPoint=0;duration=0;at=0;region=nil;sourceKey=nil;transpose(0);rate(100);zoom=1;offset=0
  }
  func zoomAtPin(_ factor:Double){
@@ -227,7 +232,7 @@ class Player: ObservableObject {
  region=r;seek(inside && at>=r.upperBound ? r.lowerBound:at);placed=byHand
  }
  func toggleLoop(){
- guard studio,duration>0 else{return}
+ guard studio,duration>0,trimming==nil else{return}
  if region != nil{clearLoop();return}
  if isPlaying{tick()}
  let start=at
@@ -458,18 +463,19 @@ class Player: ObservableObject {
  if let r=activeLoop,from<r.upperBound,t>=r.upperBound{return r.lowerBound+(t-r.lowerBound).truncatingRemainder(dividingBy:r.upperBound-r.lowerBound)}
  return max(0,min(duration,t))
  }
+ private func filmed(_ s:Double)->Double{later(s)+cut}
  private var sounding:Bool{isPlaying && !holding && scratchPhase==nil && (live != nil || onNode)}
  /// Called whenever the pin moves or playing begins or ends.
  private func follow(){
  guard let film else{return}
- if sounding{film.run(Double(pitch.rate)){[weak self] in self?.later($0) ?? 0}}
- else if !isPlaying || holding || scratchPhase != nil{film.rest(at,loose:holding || scratchPhase != nil)}
+ if sounding{film.run(Double(pitch.rate)){[weak self] in self?.filmed($0) ?? 0}}
+ else if !isPlaying || holding || scratchPhase != nil{film.rest(at+cut,loose:holding || scratchPhase != nil)}
  }
  private func project(_ new:Film){
  film=new
  new.landed={[weak self,weak new] rate,aim,due in
  guard let self,let new,self.film===new else{return}
- if self.sounding,Double(self.pitch.rate)==rate{new.start(rate,aim,due){self.later($0)}}else{self.follow()}
+ if self.sounding,Double(self.pitch.rate)==rate{new.start(rate,aim,due){self.filmed($0)}}else{self.follow()}
  }
  follow()
  }
@@ -550,6 +556,7 @@ class Player: ObservableObject {
  var unseen=false
  func tick(){
  guard isPlaying else{return}
+ let before=at
  if onNode{guard let t=nodeTime() else{return};if !holding && !unseen{at=t}}
  else if let s=live?.stream{
  let pos=min(duration,s.position)
@@ -561,6 +568,7 @@ class Player: ObservableObject {
  live?.close();live=nil;fineLive=false;startNode(pos,soft:true)
  }
  }
+ if let t=trimming,!holding,before<t.upperBound,at>=t.upperBound{halt();at=t.lowerBound;return} // this is where it will end
  if unseen{follow()}else{advanceMotion()}
  handOver();route()
  if placed,!holding,let r=activeLoop,at>=r.lowerBound,at<r.upperBound{placed=false}
@@ -576,10 +584,10 @@ class Player: ObservableObject {
  let c=NSCache<NSString,Trace>();c.totalCostLimit=32*1024*1024;c.countLimit=128;return c
  }()
  private static let prep=DispatchQueue(label:"Turnaround.waveform",qos:.utility)
- private static func traceID(_ url:URL)->NSString{
+ private static func traceID(_ url:URL,_ part:ClosedRange<Double>?=nil)->NSString{
  let info=try? url.resourceValues(forKeys:[.fileSizeKey,.contentModificationDateKey])
  let size=info?.fileSize ?? 0,date=info?.contentModificationDate?.timeIntervalSince1970 ?? 0
- return "\(url.path)#\(size)#\(date)" as NSString
+ return "\(url.path)#\(size)#\(date)#\(part.map{"\($0)"} ?? "")" as NSString
  }
  static func warm(_ urls:[URL]){
  prep.async{
@@ -654,18 +662,19 @@ class Player: ObservableObject {
  return formats.contains(Substring(url.pathExtension.lowercased())) || (try? url.resourceValues(forKeys:[.contentTypeKey]).contentType?.conforms(to:.audio))==true
  }
  /// `fromStart`: play from the beginning, with the speed, loop, key and zoom the song had.
- func loadFile(_ url:URL,autoplay:Bool=true,fromStart:Bool=false,recent:String?=nil){
+ func loadFile(_ url:URL,autoplay:Bool=true,fromStart:Bool=false,recent:String?=nil,whole:Bool=false,again:Bool=false){
  guard recent != nil || Player.accepts(url) else{return}
  parting=nil // asked for again
- if file==url && audio != nil{
+ if file==url && audio != nil && !whole && !again{
  if autoplay && !isPlaying{if fromStart{replayPoint=0;replay()}else{toggle()}}
  return
  }
- dispose();used=false;placed=false;roaming=false;replayPoint=0;zoom=1;offset=0;duration=0;at=0;region=nil;sourceKey=nil;transpose(0)
- let key=Player.traceID(url)
+ let part=whole ? nil:Trim.of(url)
+ dispose();trimming=nil;trimAsking=false;cut=0;used=false;placed=false;roaming=false;replayPoint=0;zoom=1;offset=0;duration=0;at=0;region=nil;sourceKey=nil;transpose(0)
+ let key=Player.traceID(url,part)
  let hit=Player.traces.object(forKey:key)
  if let hit{replaceTrace(hit.samples)}
- file=url;readMarks();problem=""
+ file=url;if whole{marks=[]}else{readMarks()};problem=""
  if let recent{UserDefaults.standard.set(recent,forKey:"recent")}
  let token=UUID();ticket=token;trackChanged.send(token)
  let mayFilm=Film.formats.contains(url.pathExtension.lowercased())
@@ -705,7 +714,12 @@ class Player: ObservableObject {
  p.arguments=["-nostdin","-v","error","-protocol_whitelist","file,pipe","-i",url.path,"-map","0:a:0","-vn","-ac","2","-c:a","pcm_f32le",src.path]
  do{try p.run();p.waitUntilExit();if p.terminationStatus==0{af=try? AVAudioFile(forReading:src)}}catch{}
  }
- let input=src,decoded=af
+ var begins=0.0
+ if let part,let entire=af,entire.length>0,let short=Trim.section(entire,part),let opened=try? AVAudioFile(forReading:short){
+ if src != url{try? fm.removeItem(at:src)}
+ src=short;af=opened;begins=part.lowerBound
+ }
+ let input=src,decoded=af,first=begins
  let hz=af?.processingFormat.sampleRate ?? 0,slow=hz==44100 || hz==48000 ? Song(src,.player):nil // the rates it was tuned at
  DispatchQueue.main.async{
  guard token==self.ticket,let f=decoded,f.length>0 else{
@@ -713,13 +727,17 @@ class Player: ObservableObject {
  if token==self.ticket{self.peaks=[];self.outgoing=[];self.handoff=1;self.problem="Can’t play this file"};return
  }
  if input != url{self.temporary=input}
- self.audio=f;self.duration=Double(f.length)/f.processingFormat.sampleRate
+ self.audio=f;self.cut=first;self.duration=Double(f.length)/f.processingFormat.sampleRate
  self.engine.connect(self.node,to:self.pitch,format:f.processingFormat)
  self.engine.connect(self.pitch,to:self.fader,format:f.processingFormat)
  self.engine.connect(self.fader,to:self.engine.mainMixerNode,format:f.processingFormat)
  self.song=slow
  if let stereo=AVAudioFormat(standardFormatWithSampleRate:f.processingFormat.sampleRate,channels:2){for v in self.voices{self.engine.connect(v.node,to:self.engine.mainMixerNode,format:stereo)}}
- self.recall(fromStart:fromStart);self.replayPoint=self.at
+ if whole{
+ let had=Trim.of(url) ?? 0...self.duration,to=min(self.duration,had.upperBound)
+ self.rate(100);self.trimming=min(had.lowerBound,to)...to;self.at=self.trimming!.lowerBound
+ }else{self.recall(fromStart:fromStart)}
+ self.replayPoint=self.at
  if autoplay{self.begin()}else{self.readyFine()}
  }
  guard hit==nil,decoded != nil else{return}
@@ -862,7 +880,7 @@ struct Wave:View,Animatable{
  ctx.fill(minor,with:.color(ink.opacity(0.11*(level-floor(level)))))
  for i in 1..<4{let y=h*Double(i)/4;grid.move(to:CGPoint(x:0,y:y));grid.addLine(to:CGPoint(x:w,y:y))}
  ctx.stroke(grid,with:.color(ink.opacity(0.11)),lineWidth:0.6)
- let r=draft ?? p.shownRange
+ let r=p.trimming==nil ? draft ?? p.shownRange:nil
  if let r=r{
  let a=w*(r.lowerBound-begin)/d,b=w*(r.upperBound-begin)/d
  let selection=Path(CGRect(x:a,y:3,width:b-a,height:h-6))
@@ -903,9 +921,10 @@ struct Wave:View,Animatable{
  var flag=Path();flag.move(to:CGPoint(x:pin-5,y:0));flag.addLine(to:CGPoint(x:pin+5,y:0));flag.addLine(to:CGPoint(x:pin+5,y:7));flag.addLine(to:CGPoint(x:x,y:12));flag.addLine(to:CGPoint(x:pin-5,y:7));flag.closeSubpath()
  ctx.fill(flag,with:.color(.white))
  }.background(Color.black.opacity(0.36)).contentShape(Rectangle())
- let selectionRange=draft ?? p.shownRange
+ let trim=p.trimming.map{draft ?? $0}
+ let selectionRange=trim==nil ? draft ?? p.shownRange:nil
  let height=max(1,box.size.height-(38*expansion))
- let zones=selectionRange.map{TrimZones(left:($0.lowerBound-begin)*w/d,right:($0.upperBound-begin)*w/d,width:w)}
+ let zones=(trim ?? selectionRange).map{TrimZones(left:($0.lowerBound-begin)*w/d,right:($0.upperBound-begin)*w/d,width:w)}
  let active=edge ?? hoverEdge
  ZStack(alignment:.topLeading){
  plot.frame(width:w,height:height).part("plot").offset(y:14*expansion)
@@ -930,17 +949,20 @@ struct Wave:View,Animatable{
  }
  }
  }
- PointerSurface(zones:zones,scaling:{factor,fraction in p.scale(factor,fraction)},panning:{p.pan($0)},gutter:Self.gutter){origin,pos,ended,_ in
+ if let trim{
+ TrimLayer(p:p,range:trim,left:w*(trim.lowerBound-begin)/d,right:w*(trim.upperBound-begin)/d,width:w,top:14*expansion,height:height,active:active,below:expansion>0.5).zIndex(1)
+ }
+ PointerSurface(zones:p.trimSaving ? nil:zones,scaling:{factor,fraction in p.scale(factor,fraction)},panning:{p.pan($0)},gutter:Self.gutter){origin,pos,ended,_ in
  guard p.duration>0 else{return}
  if !tracking{
  tracking=true
  edge=zones?.hit(origin)
- scrub = !p.studio || (origin.y<29 && abs(origin.x-w*(p.at-begin)/d)<12)
+ scrub = !p.studio || trim != nil || (origin.y<29 && abs(origin.x-w*(p.at-begin)/d)<12)
  }
- if let side=edge,let original=p.region,let zones{
+ if let side=edge,let original=p.trimming ?? p.region,let zones{
  let resized=zones.resized(original,side:side,delta:(pos.x-origin.x)*d/w,duration:p.duration)
  if ended{
- if abs(pos.x-origin.x)>2{p.resize(resized)}
+ if abs(pos.x-origin.x)>2{if p.trimming != nil{p.moveTrim(resized,side:side)}else{p.resize(resized)}}
  else{p.seek(Self.moment(pos.x,w,begin,d))} // only a click
  draft=nil;edge=nil;tracking=false;scrub=false;hoverEdge=nil
  }else{draft=resized}
@@ -961,7 +983,7 @@ struct Wave:View,Animatable{
  case .ended:hoverEdge=nil;hoverX=nil
  }
  }
- .help(hoverEdge != nil ? "Drag to move the edge of the loop":p.studio ? "Pinch to zoom · Swipe with two fingers to move along · Click to move the playhead · Drag to select a loop":"Click or drag to move the playhead")
+ .help(trim != nil ? "Drag the edges to where the song should begin and end":hoverEdge != nil ? "Drag to move the edge of the loop":p.studio ? "Pinch to zoom · Swipe with two fingers to move along · Click to move the playhead · Drag to select a loop":"Click or drag to move the playhead")
  if let hoverX,p.duration>0,!tracking,hoverEdge==nil{
  let ms=Int((1000*min(p.duration,Self.moment(hoverX,w,begin,d))).rounded())
  Group{
@@ -1052,7 +1074,7 @@ struct Deck:View {
  .frame(height:70*opening).opacity(Double(max(0,phase*2-1)))
  .padding(.top,lift).allowsHitTesting(phase>=0.999)
  }
- }.padding(12)
+ }.padding(12).trimQuestions(player)
  }
  func transportKeys(_ wide:Bool)->some View{
  VStack(spacing:5){
@@ -1253,7 +1275,7 @@ extension Player{
  else if let data=try? JSONEncoder().encode(marks){UserDefaults.standard.set(data,forKey:markKey)}
  }
  func addMark(){
- guard file != nil,duration>0,!marks.contains(where:{abs($0.time-at)<0.02}) else{return}
+ guard file != nil,duration>0,trimming==nil,!marks.contains(where:{abs($0.time-at)<0.02}) else{return}
  let used=Set(marks.map{$0.index})
  let index=(0...marks.count).first{!used.contains($0)} ?? marks.count
  marks.append(TapeMark(id:UUID(),time:at,index:index));saveMarks()

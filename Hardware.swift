@@ -646,12 +646,26 @@ struct TransportKey:ButtonStyle{
  .padding(2).background(.black,in:Circle()).shadow(color:.white.opacity(0.75),radius:0.5,y:1).shadow(color:.black.opacity(0.6),radius:pressed ? 0:2,y:pressed ? 0:2).animation(reduced ? nil:(pressed ? .easeOut(duration:0.055):.spring(duration:0.22,bounce:0.19)),value:pressed)
  }
 }
+/// The fader of the small window, with the cap of the chosen mixer.
 struct MiniGain:View{
  @AppStorage("mixerHardware") private var mixer=3
+ @Environment(\.caseID) private var skin
  @ObservedObject var p:Player
- @State var open=false
+ static let travel:CGFloat=44,rest:CGFloat=8 // how far the cap goes, and the room above it
+ static func level(_ y:CGFloat)->Int{Int(((rest+travel-y)/travel*100).rounded())}
  var body:some View{
- Button{open=true}label:{Image(systemName:p.volume==0 ? "speaker.slash.fill":"speaker.wave.2.fill").foregroundStyle(ivory).frame(width:24,height:26)}.buttonStyle(.plain).help("Playback volume").accessibilityLabel("Playback volume").popover(isPresented:$open){GainStrip(p:p).background(Plate().environment(\.caseID,mixer)).environment(\.finishID,mixer).padding(8).background(carbon)}
+ VStack(spacing:1){
+ ZStack(alignment:.top){
+ Rail().frame(width:5,height:Self.travel+8).offset(y:Self.rest-4)
+ GraphiteCap(horizontal:false).scaleEffect(0.62).frame(width:26,height:16).offset(y:Self.rest-8+Self.travel*(1-CGFloat(p.volume)/100))
+ }.frame(width:26,height:Self.travel+2*Self.rest,alignment:.top)
+ .overlay(PointerSurface{_,pos,_,clicks in p.setVolume(clicks>=2 ? 100:Self.level(pos.y))})
+ .help("Drag up or down to change the volume · Double-click for 100%")
+ .accessibilityElement(children:.ignore).accessibilityLabel("Volume").accessibilityValue("\(p.volume)%")
+ .accessibilityAdjustableAction{direction in p.setVolume(p.volume+(direction == .increment ? 5:-5))}
+ Text("\(p.volume)").font(.system(size:10,weight:.semibold,design:.monospaced)).foregroundStyle(CaseStyle(skin).text.opacity(0.85)).fixedSize().frame(width:26,height:13)
+ .overlay(NumberDrag(value:{p.volume},range:0...100,set:{p.setVolume($0)},click:{})).help("Drag to change the volume").accessibilityHidden(true)
+ }.environment(\.finishID,mixer)
  }
 }
 func prepareStudioSurfaces(){

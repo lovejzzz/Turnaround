@@ -65,7 +65,7 @@ final class Listing:ObservableObject{
  /// What has been downloaded already. Videos carry their number in the name of the file; for songs the downloader keeps a note.
  static func owned(_ rows:[Choice],spotify:Bool,kind:String)->Set<String>{
  guard spotify else{
- let tail=try! NSRegularExpression(pattern:"\\[([A-Za-z0-9_-]{11})\\] - "+kind+"\\.(?!part$)[a-z0-9]+$")
+ let tail=try! NSRegularExpression(pattern:"^[^.].*\\[([A-Za-z0-9_-]{11})\\] - "+(kind.contains(".") ? NSRegularExpression.escapedPattern(for:kind)+"$":kind+"\\.(?!"+(kind=="audio" ? "mp3$|flac$|ogg$|wav$|":"")+"part$)[a-z0-9]+$"))
  var found=Set<String>()
  for album in (try? fm.contentsOfDirectory(atPath:folder.path)) ?? []{
  for name in (try? fm.contentsOfDirectory(atPath:folder.appendingPathComponent(album).path)) ?? []{
@@ -141,9 +141,10 @@ struct Chooser:View{
  @AppStorage("quality") private var quality=1080
  @AppStorage("channelAudio") private var audio=false
  @AppStorage("format") private var format="mp3"
+ @AppStorage("youtubeFormat") private var sound=""
  @Environment(\.caseID) private var skin
  private var ivory:Color{CaseStyle(skin).text}
- private var kind:String{from.spotify ? format:audio ? "audio":"video"}
+ private var kind:String{from.spotify ? format:Sound.kind(audio:audio,sound)}
  private func free(_ row:Choice)->Bool{row.blocked==nil && !owned.contains(row.id)}
  private func mark(_ rows:[Choice])->Tick.Mark{
  let can=rows.filter(free),on=can.filter{!off.contains($0.id)}.count
@@ -251,23 +252,24 @@ struct Chooser:View{
  HStack(spacing:12){
  if from.spotify{
  Text("Format").font(.system(size:12,weight:.semibold)).engraved()
- menu(format.uppercased(),width:108){ForEach(["mp3","flac","m4a","opus","ogg","wav"],id:\.self){f in Button(f.uppercased()){format=f}}}
+ menu(format.uppercased(),width:108){ForEach(Sound.formats,id:\.self){f in Button(f.uppercased()){format=f}}}
  Spacer()
  }else{
  Button{audio.toggle()}label:{HStack(spacing:9){Tick(mark:audio ? .on:.off);Text("Audio only").font(.system(size:12,weight:.semibold)).engraved()}.contentShape(Rectangle())}
  .buttonStyle(.plain).accessibilityRepresentation{Toggle("Audio only",isOn:$audio)}
  Spacer()
  HStack(spacing:12){
- Text("Quality").font(.system(size:12,weight:.semibold)).fixedSize().engraved()
- menu(size(quality),width:148){ForEach(Self.sizes,id:\.0){s in Button(size(s.0)){quality=s.0}}}
- }.disabled(audio).opacity(audio ? 0.45:1)
+ Text(audio ? "Format":"Quality").font(.system(size:12,weight:.semibold)).fixedSize().engraved()
+ if audio{menu(Sound.name(sound),width:148){ForEach(Sound.all,id:\.self){f in Button(Sound.name(f)){sound=f}}}.help(Sound.help)}
+ else{menu(size(quality),width:148){ForEach(Self.sizes,id:\.0){s in Button(size(s.0)){quality=s.0}}}}
+ }
  }
  }.padding(.horizontal,4)
  }
  private func go(_ picked:[Choice]){
  close()
  if from.spotify{job.fetch(picked,songs:picked.compactMap{list.songs[$0.id]},format:format)}
- else{job.fetch(picked,audio:audio,quality:quality)}
+ else{job.fetch(picked,kind:kind,quality:quality)}
  }
 }
 
@@ -279,8 +281,8 @@ extension Job{
  env["NO_COLOR"]="1";env["COLUMNS"]="220"
  return env
  }
- func fetch(_ rows:[Choice],audio:Bool,quality:Int){
- collect(rows,"youtube",["--all",audio ? "audio":"video",String(quality)]+rows.map(\.id),paper:nil)
+ func fetch(_ rows:[Choice],kind:String,quality:Int){
+ collect(rows,"youtube",["--all",kind,String(quality)]+rows.map(\.id),paper:nil)
  }
  func fetch(_ rows:[Choice],songs:[Any],format:String){
  // the downloader reads its own kind of list, so the playlist is not looked up again

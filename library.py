@@ -78,6 +78,84 @@ if __name__=="__main__" and sys.argv[1:2]==["--still"]:
         sys.stdout.buffer.write(still(sys.argv[2],stream,length,960))
     sys.exit(0)
 
+def trim(path,start,end):
+    """Writes the part from start to end (seconds of sound) to a hidden file beside the song and says where in it the song
+    begins. Sound that lost something when it was made is cut without being made again, so to the nearest packet."""
+    from uuid import uuid4
+    path=path.resolve(strict=True)
+    def probe(file,*args):
+        return json.loads(subprocess.check_output([tool("ffprobe"),"-v","error","-protocol_whitelist","file",*args,"-of","json",str(file)]))
+    def begins(info):return float((info.get("streams") or [{}])[0].get("start_time") or 0)
+    info=probe(path,"-select_streams","a:0","-show_entries","stream=codec_name,start_time:format=start_time")
+    sound,zero,codec=begins(info),float(info["format"].get("start_time") or 0),info["streams"][0]["codec_name"]
+    stream=moving(path)[0] if path.suffix.lower() in films else None
+    new=path.with_name(".trim-"+uuid4().hex+path.suffix)
+    at,left=sound+start,0.0
+    base_=[tool("ffmpeg"),"-nostdin","-loglevel","error","-protocol_whitelist","file,pipe"]
+    try:
+        if stream is None:
+            seek=["-ss",f"{max(0,at-zero):.6f}"] # in an Ogg file a jump lands somewhere before; there it is read from the beginning
+            plain=codec.startswith("pcm_") or codec in ("flac","alac")
+            subprocess.check_call(base_+(["-i",str(path),*seek] if path.suffix.lower() in (".ogg",".oga",".opus") else [*seek,"-i",str(path)])+["-t",f"{end-start:.6f}","-map","0:a:0","-map_metadata","0","-c:a",codec if plain else "copy",str(new)])
+            dress(path,new)
+        else: # the picture has to begin with a whole one
+            packets=probe(path,"-select_streams",str(stream),"-read_intervals",f"{at:.6f}%+#1","-show_entries","packet=pts_time,flags").get("packets") or [{}]
+            key=float(packets[0].get("pts_time") or zero)
+            key=key if key<=at else zero
+            subprocess.check_call(base_+["-ss",f"{max(0,key-zero):.6f}","-i",str(path),"-t",f"{end+sound-key:.6f}","-map",f"0:{stream}","-map","0:a:0","-map_metadata","0","-c","copy",str(new)])
+            pic=probe(new,"-select_streams","v:0","-show_entries","stream=start_time")
+            left=max(0,at-key+begins(pic)-begins(probe(new,"-select_streams","a:0","-show_entries","stream=start_time")))
+        got=float(probe(new,"-show_entries","format=duration")["format"]["duration"])
+        if got<(end-start)*0.8-0.2:raise ValueError("too short")
+        for name in ("local.spotider.imported",):
+            if subprocess.run(["/usr/bin/xattr","-p",name,str(path)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode==0:
+                subprocess.check_call(["/usr/bin/xattr","-w",name,"1",str(new)])
+        note(path,new)
+        return dict(file=str(new),**{"from":left},length=end-start)
+    except BaseException:
+        new.unlink(missing_ok=True)
+        raise
+
+def dress(old,new):
+    """Title, artist, words and cover, exactly as they were."""
+    from mutagen import File
+    from mutagen.id3 import ID3
+    from mutagen.flac import FLAC
+    from mutagen.mp4 import MP4
+    from mutagen.oggopus import OggOpus
+    from mutagen.oggvorbis import OggVorbis
+    a,b=File(old),File(new)
+    if a is None or a.tags is None or type(a) is not type(b):return
+    if old.suffix.lower()==".mp3" and isinstance(a.tags,ID3):
+        a.tags.delall("TLEN")
+        if a.tags.version[1]==3:a.tags.update_to_v23();a.tags.save(new,v2_version=3)
+        else:a.tags.save(new)
+    elif isinstance(a,(FLAC,OggOpus,OggVorbis,MP4)):
+        if b.tags is None:b.add_tags()
+        b.tags.clear()
+        if isinstance(a,MP4):
+            for k,v in a.tags.items():b.tags[k]=v
+        else:
+            for k,v in a.tags:b.tags.append((k,v))
+        if isinstance(a,FLAC):
+            b.clear_pictures()
+            for picture in a.pictures:b.add_picture(picture)
+        b.save()
+
+def note(old,new):
+    """The downloader knows a song by the size and time of its file."""
+    try:name=str(old.relative_to(base.resolve()))
+    except ValueError:return
+    st=new.stat()
+    for memo in (Path.home()/"Library/Caches/local.tianxing.spotdlmac").glob("*.json"):
+        try:
+            if json.loads(memo.read_text())[0]==name:memo.write_text(json.dumps([name,st.st_size,st.st_mtime_ns]))
+        except (OSError,ValueError,LookupError,TypeError):pass
+
+if __name__=="__main__" and sys.argv[1:2]==["--trim"]:
+    print(json.dumps(trim(Path(sys.argv[2]),float(sys.argv[3]),float(sys.argv[4]))))
+    sys.exit(0)
+
 if __name__=="__main__" and sys.argv[1:2]==["--import"]:
     print(add_file(Path(sys.argv[2])))
     sys.exit(0)
@@ -86,7 +164,7 @@ cache=Path.home()/"Library/Caches/local.tianxing.spotdlmac/artwork"
 cache.mkdir(exist_ok=True,parents=True)
 for path in base.glob("*/*"):
  try:
-    if not path.is_file() or path.resolve().parent.parent!=base.resolve() or path.suffix==".part":continue
+    if not path.is_file() or path.resolve().parent.parent!=base.resolve() or path.suffix==".part" or path.name.startswith("."):continue
     if path.suffix.lower() not in (".flac",".wav",".mp3",".m4a",".ogg",".opus",".aac",".weba",".aiff",*films) and subprocess.run(["/usr/bin/xattr","-p","local.spotider.imported",path],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode!=0:continue
     st=path.stat()
     key=sha256(str(path).encode()).hexdigest()[:20]
