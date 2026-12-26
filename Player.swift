@@ -755,6 +755,8 @@ struct PointerSurface:NSViewRepresentable {
  /// Points beside the picture that still count as its edge.
  var gutter:CGFloat=0
  var cursor:NSCursor?=nil
+ /// Where a click does something of its own.
+ var hand:((CGPoint)->Bool)?=nil
  let handle:(CGPoint,CGPoint,Bool,Int)->Void
  class Surface:NSView {
  var zones:TrimZones?
@@ -768,9 +770,9 @@ struct PointerSurface:NSViewRepresentable {
  let new=NSTrackingArea(rect:.zero,options:[.mouseMoved,.mouseEnteredAndExited,.cursorUpdate,.activeInKeyWindow,.inVisibleRect],owner:self)
  addTrackingArea(new);area=new
  }
- func shape(at p:CGPoint)->NSCursor?{zones?.hit(p) != nil ? .resizeLeftRight:cursor}
+ func shape(at p:CGPoint)->NSCursor?{zones?.hit(p) != nil ? .resizeLeftRight:(hand?(p)==true ? .pointingHand:cursor)}
  private func point(_ e:NSEvent){
- guard cursor != nil || zones != nil || shaped else{return}
+ guard cursor != nil || zones != nil || hand != nil || shaped else{return}
  let top=window?.contentView.flatMap{v in v.hitTest(v.superview?.convert(e.locationInWindow,from:nil) ?? e.locationInWindow)}
  if top===self,let c=shape(at:spot(e)){
  c.set();shaped=true
@@ -785,6 +787,7 @@ struct PointerSurface:NSViewRepresentable {
  var scaling:((Double,Double)->Void)?
  var gutter:CGFloat=0
  var cursor:NSCursor?
+ var hand:((CGPoint)->Bool)?
  private func spot(_ e:NSEvent)->CGPoint{var p=convert(e.locationInWindow,from:nil);p.x-=gutter;return p}
  override func magnify(with event:NSEvent){
  scaling?(max(0.1,1+event.magnification),min(1,max(0,spot(event).x/max(1,bounds.width-2*gutter))))
@@ -808,7 +811,7 @@ struct PointerSurface:NSViewRepresentable {
  override func mouseUp(with e:NSEvent){grip=nil;send?(origin,spot(e),true,clicks)}
  }
  func makeNSView(context:Context)->Surface{let v=Surface();updateNSView(v,context:context);return v}
- func updateNSView(_ v:Surface,context:Context){v.gutter=gutter;v.cursor=cursor;v.scaling=scaling;v.panning=panning;v.zones=zones;v.send=handle}
+ func updateNSView(_ v:Surface,context:Context){v.gutter=gutter;v.cursor=cursor;v.hand=hand;v.scaling=scaling;v.panning=panning;v.zones=zones;v.send=handle}
 }
 struct Wave:View,Animatable{
  // Interpolate the two endpoints together so the pin stays at the same screen x.

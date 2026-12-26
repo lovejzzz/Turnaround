@@ -17,8 +17,9 @@ if audio:
     cmd+=['-x','--audio-format','best','--embed-thumbnail']
 else:
     cmd+=['--merge-output-format','mkv']
+cmd+=['--print','before_dl:@parts %(requested_formats.:.format_id)j']
 if many:
-    cmd+=['--ignore-errors','--print','pre_process:@item %(id)s','--print','before_dl:@parts %(requested_formats.:.format_id)j']
+    cmd+=['--ignore-errors','--print','pre_process:@item %(id)s']
     if len(ids)>25:cmd+=['--sleep-interval','3','--max-sleep-interval','7'] # YouTube turns away who asks for hundreds at once
 cmd+=['--']+links
 p=subprocess.Popen(cmd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,stdin=subprocess.DEVNULL,text=True,errors='replace',start_new_session=True)
@@ -38,9 +39,11 @@ def local(line):
     if path.parent.parent==Path.cwd() and path.is_file() and path.stat().st_size:
         return '@local '+str(path.relative_to(Path.cwd()))
 
+def share(done,part,parts):
+    return done if parts<2 else done*0.9 if part==0 else 0.9+done*0.1
 def one():
     print('@stage Reading YouTube video info…',flush=True)
-    saved=False
+    saved=False;parts=1;part=0;last=far=0.0
     for raw in p.stdout:
         line=raw.strip()
         if line.startswith('@saved '):
@@ -49,11 +52,20 @@ def one():
                 print(found,flush=True)
                 saved=True
             continue
+        if line.startswith('@parts '):
+            try:parts=max(1,len(json.loads(line[7:]) or []))
+            except (ValueError,TypeError):parts=1
+            continue
         print(line,flush=True)
         pct=re.search(r'\[download\]\s+([0-9.]+)%',line)
         wait=re.search(r'Sleeping ([0-9.]+) seconds',line)
         if wait:print('@stage WAIT '+str(time.time()+float(wait[1])),flush=True)
-        elif pct:print('@stage Downloading '+pct[1]+'%',flush=True)
+        elif pct: # picture and sound come one after the other, and the bar fills only once
+            done=min(1,float(pct[1])/100)
+            if done<last-0.5:part+=1
+            last=done
+            far=max(far,share(done,part,parts))
+            print('@stage Downloading %.1f%%'%(100*far),flush=True)
         elif line.startswith('[Merger]'):print('@stage Merging video and audio…',flush=True)
         elif line.startswith(('[ExtractAudio]','[Metadata]','[EmbedThumbnail]')):print('@stage Finishing up…',flush=True)
     return 0 if p.wait()==0 and saved else 1
@@ -103,7 +115,7 @@ def all_of_them():
                 done=min(1,float(pct[1])/100)
                 if done<last-0.5:part+=1
                 last=done
-                print('@part %.3f'%(done if parts<2 else done*0.9 if part==0 else 0.9+done*0.1),flush=True)
+                print('@part %.3f'%share(done,part,parts),flush=True)
     p.wait()
     return 0 if saved==len(ids) else 2 if saved else 1
 sys.exit(all_of_them() if many else one())

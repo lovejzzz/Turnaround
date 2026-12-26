@@ -43,6 +43,16 @@ private struct Shaft {
  center=CGPoint(x:x/1.4,y:y/1.4);radius=r/1.4
  }
  static let all=[Shaft(553,134,95),Shaft(544,134,98),Shaft(559,130,94),Shaft(552,134,104),Shaft(550,132,101),Shaft(563,134,99),Shaft(546,135,98),Shaft(552,137,106),Shaft(554,137,107),Shaft(546,136,97),Shaft(546,135,97),Shaft(551,136,105),Shaft(551,133,104),Shaft(554,136,107),Shaft(546,135,99),Shaft(553,136,107)]
+ /// Speeds with a number on the disc. A click on one turns the dial there.
+ static let stops=[25,50,75,100,150,200]
+ /// The one at a place, measured from the middle in radiuses, with the disc at `speed`.
+ static func stop(at p:CGPoint,_ speed:Int)->Int?{
+ guard (0.4...1.08).contains(hypot(p.x,p.y)) else{return nil}
+ let angle=atan2(p.x,-p.y)*180/Double.pi
+ func away(_ v:Int)->Double{abs(remainder(degrees(speed)-degrees(v)-angle,360))}
+ let near=stops.min{away($0)<away($1)}!
+ return away(near)<=16 ? near:nil
+ }
  static func degrees(_ speed:Int)->Double{Double(speed-100)*(speed<100 ? 1.55:1.4)}
  static func speed(_ angle:Double)->Int{100+Int((angle/(angle<0 ? 1.55:1.4)).rounded())}
 }
@@ -83,6 +93,7 @@ private struct RotorProfile:Shape{
 }
 private struct TitaniumWheel:View {
  let speed:Int
+ var glide:Animation?
  private static let disc:Image={
  let image=instrumentImage("3")
  let source=image.cgImage(forProposedRect:nil,context:nil,hints:nil)!
@@ -92,59 +103,66 @@ private struct TitaniumWheel:View {
  let shaft=Shaft.all[3],radius=shaft.radius
  ZStack{
  Circle().fill(Color(hex:0x211e1b)).shadow(color:.black.opacity(0.75),radius:3,y:2)
- Canvas{ctx,size in
- ctx.translateBy(x:radius,y:radius)
- for mark in [10,50,100,150,200]{
- var c=ctx
- c.rotate(by:.degrees(Shaft.degrees(mark)))
- c.fill(Path(CGRect(x:-0.65,y:2-radius,width:1.3,height:4)),with:.color(mark==100 ? fire:ivory))
- }
- }
  ZStack{
  Self.disc.resizable().interpolation(.high).clipShape(Circle())
  RoundedRectangle(cornerRadius:1.3).fill(.linearGradient(colors:[Color(hex:0x230f05),Color(hex:0xad300e),Color(hex:0xe65a24),Color(hex:0x461805)],startPoint:.leading,endPoint:.trailing))
- .frame(width:4.4,height:26)
+ .frame(width:4.4,height:13)
  .overlay(RoundedRectangle(cornerRadius:1.3).strokeBorder(.black.opacity(0.64),lineWidth:0.7))
  .shadow(color:.white.opacity(0.84),radius:0.45,x:0.6,y:0.4)
  .shadow(color:.black.opacity(0.85),radius:0.5,x:-0.6,y:-0.4)
- .offset(y:-radius*0.67)
+ .offset(y:-radius*0.79)
+ DialScale(kind:3,r:radius*0.96).frame(width:1.92*radius,height:1.92*radius)
  }.frame(width:1.832*radius,height:1.832*radius)
- .rotationEffect(.degrees(Shaft.degrees(speed)))
+ .rotationEffect(.degrees(Shaft.degrees(speed))).animation(glide,value:speed)
+ Capsule().fill(fire).frame(width:3,height:9).shadow(color:.black,radius:1).offset(y:3.5-radius)
  }.frame(width:2*radius,height:2*radius).position(shaft.center).allowsHitTesting(false)
  }
 }
-private struct EngravedWheel:View{
+/// The numbers and lines on a disc. They turn with it.
+private struct DialScale:View{
  let kind:Int
- let speed:Int
+ let r:CGFloat
  var body:some View{
- let shaft=Shaft.all[kind],r=shaft.radius
-
- let light=[0,7,8,13,15].contains(kind)
+ let light=[0,3,7,8,13,15].contains(kind),hub=kind==12 // a wide cap, so everything sits farther out
  let ink=Color(hex:light ? 0x27180d:0xffe7b9)
  let accent=Color(hex:light ? 0x9e260b:0xff9a48)
- ZStack{
- Circle().fill(Color(hex:0x100e0c)).shadow(color:.black.opacity(0.68),radius:4,y:3)
- ZStack{
- Image(nsImage:faces[kind]).resizable().frame(width:500,height:200)
- .offset(x:250-shaft.center.x,y:100-shaft.center.y)
- .frame(width:2*r,height:2*r).clipShape(RotorProfile(kind:kind))
  Canvas{ctx,size in
  ctx.translateBy(x:r,y:r)
  for v in stride(from:10,through:200,by:5){
  var c=ctx
  c.rotate(by:.degrees(-Shaft.degrees(v)))
- let marked=v==10 || v%50==0
+ let stop=Shaft.stops.contains(v),main=stop && v<=100
  let color=v==100 ? accent:ink
- let line:CGFloat=marked ? 2.2:(v%10==0 ? 1.25:0.82)
- let h:CGFloat=marked ? 8:(v%10==0 ? 6:3.5)
- c.fill(Path(roundedRect:CGRect(x:-line/2,y:-r*0.79,width:line,height:h),cornerRadius:0.45),with:.color(color))
- if marked{
- let number=Text(String(v)).font(.system(size:r*0.145,weight:.bold,design:.monospaced)).tracking(-0.45).foregroundColor(kind==12 ? Color.black:color)
- c.draw(number,at:CGPoint(x:0,y:-r*0.55))
+ let line:CGFloat=main ? 3:(stop ? 2:(v%10==0 ? 1.1:0.8))
+ let h:CGFloat=main ? 9:(stop ? 7:(v%10==0 ? 5:3.5))
+ c.fill(Path(roundedRect:CGRect(x:-line/2,y:-r*(hub ? 0.91:0.84),width:line,height:hub ? h*0.8:h),cornerRadius:0.45),with:.color(color.opacity(stop ? 1:0.75)))
+ if stop{
+ let number=Text(String(v)).font(.system(size:r*(main ? (hub ? 0.19:0.225):0.16),weight:main ? .heavy:.semibold,design:.rounded)).tracking(-0.5).foregroundColor(color.opacity(main ? 1:0.8))
+ c.draw(number,at:CGPoint(x:0,y:-r*(hub ? 0.69:0.59)))
  }
  }
  }.shadow(color:light ? .white.opacity(0.68):.black,radius:0.5,y:0.65)
- }.frame(width:2*r,height:2*r).rotationEffect(.degrees(Shaft.degrees(speed)))
+ }
+}
+private struct EngravedWheel:View{
+ /// Cut out beforehand. Moved and clipped on the spot, the picture vanished from the window at exactly 100%, when nothing is turned.
+ private static let discs:[Image]=faces.indices.map{i in
+ let image=faces[i].cgImage(forProposedRect:nil,context:nil,hints:nil)!,shaft=Shaft.all[i],r=shaft.radius
+ let x=CGFloat(image.width)/500,y=CGFloat(image.height)/200
+ return Image(decorative:image.cropping(to:CGRect(x:(shaft.center.x-r)*x,y:(shaft.center.y-r)*y,width:2*r*x,height:2*r*y))!,scale:1)
+ }
+ let kind:Int
+ let speed:Int
+ var glide:Animation?
+ var body:some View{
+ let shaft=Shaft.all[kind],r=shaft.radius
+
+ ZStack{
+ Circle().fill(Color(hex:0x100e0c)).shadow(color:.black.opacity(0.68),radius:4,y:3)
+ ZStack{
+ Self.discs[kind].resizable().interpolation(.high).frame(width:2*r,height:2*r).clipShape(RotorProfile(kind:kind))
+ DialScale(kind:kind,r:r)
+ }.frame(width:2*r,height:2*r).rotationEffect(.degrees(Shaft.degrees(speed))).animation(glide,value:speed)
  Circle().fill(.linearGradient(colors:[.white.opacity(0.09),.clear,.black.opacity(0.08)],startPoint:.topLeading,endPoint:.bottomTrailing))
  Path{path in
  path.move(to:CGPoint(x:0,y:0));path.addLine(to:CGPoint(x:7,y:0));path.addLine(to:CGPoint(x:7,y:7));path.addLine(to:CGPoint(x:3.5,y:16));path.addLine(to:CGPoint(x:0,y:7));path.closeSubpath()
@@ -274,6 +292,7 @@ struct Hardware:View{
  let kind:Int
  let speed:Int
  let width:CGFloat
+ var glides=false // the dial turns there by itself, after a click on a number
  var lamp:Color{Color(hex:lamps[kind])}
  var body:some View{
  ZStack(alignment:.topLeading){
@@ -285,7 +304,8 @@ struct Hardware:View{
  .position(x:313,y:22).allowsHitTesting(false).animation(reduced ? nil:.easeOut(duration:0.18),value:speed)
  }
  SpeedGlass(kind:kind,speed:speed).position(glass[kind])
- if kind==3{TitaniumWheel(speed:speed)}else{EngravedWheel(kind:kind,speed:speed)}
+ let glide:Animation?=glides && !reduced ? .easeInOut(duration:0.32):nil
+ if kind==3{TitaniumWheel(speed:speed,glide:glide)}else{EngravedWheel(kind:kind,speed:speed,glide:glide)}
  }.frame(width:500,height:200).clipped().clipShape(RoundedRectangle(cornerRadius:10))
  .scaleEffect(width/500,anchor:.center).frame(width:width,height:width*0.4)
  }
@@ -314,24 +334,43 @@ struct Dial:View{
  @AppStorage("titaniumHardware") var kind=3
  @State var show=false
  @State private var drag:DialDrag?
+ @State private var glides=false
+ @State private var went=false // the last click was on a number
  var width:CGFloat{wide ? 265:198}
+ /// A point of the knob's area, from the middle of the disc, in radiuses.
+ private func place(_ pt:CGPoint)->CGPoint{
+ let shaft=Shaft.all[kind],scale=width/500
+ return CGPoint(x:(pt.x+width*0.61-shaft.center.x*scale)/(shaft.radius*scale),y:(pt.y-shaft.center.y*scale)/(shaft.radius*scale))
+ }
+ private func turn(_ speed:Int){
+ glides=true;p.rate(speed)
+ DispatchQueue.main.asyncAfter(deadline:.now()+0.4){glides=false}
+ }
  var body:some View{
- Hardware(kind:kind,speed:p.speed,width:width)
+ Hardware(kind:kind,speed:p.speed,width:width,glides:glides)
  .overlay{
  HStack(spacing:0){
  NumberDrag(value:{p.speed},range:10...200,set:p.rate){show=true}.frame(width:width*0.61,height:width*0.4).help("Drag up or down, or left and right, to change the speed · Hold ⇧ for fine control · Click to choose a speed panel")
  .accessibilityElement().accessibilityLabel("Speed").accessibilityValue(String(p.speed)+"%").accessibilityAddTraits(.isButton).accessibilityHint("Opens the speed panels")
  .accessibilityAction{show=true}.accessibilityAdjustableAction{p.nudge($0 == .increment,fine:false)}
- PointerSurface{origin,pos,ended,clicks in
- if clicks>=2{p.rate(100);drag=nil;return}
- let shaft=Shaft.all[kind],scale=width/500
- let cx=shaft.center.x*scale-width*0.61,cy=shaft.center.y*scale
+ PointerSurface(hand:{Shaft.stop(at:place($0),p.speed) != nil}){origin,pos,ended,clicks in
+ if clicks>=2{if ended,!went{turn(100)};return} // a second click on a number changes nothing
+ let shaft=Shaft.all[kind],scale=width/500,o=place(origin),q=place(pos),r=shaft.radius*scale
  let fine=NSEvent.modifierFlags.contains(.shift)
- var motion=drag ?? DialDrag(p.speed,offset:CGPoint(x:origin.x-cx,y:origin.y-cy),radius:shaft.radius*scale,fine:fine)
- let speed=motion.update(offset:CGPoint(x:pos.x-cx,y:pos.y-cy),dx:pos.x-origin.x,dy:origin.y-pos.y,fine:fine)
+ if drag==nil{
+ guard hypot(pos.x-origin.x,pos.y-origin.y)>3 else{ // only a click so far
+ if ended{let stop=Shaft.stop(at:o,p.speed);went=stop != nil;if let stop{turn(stop)}}
+ return
+ }
+ glides=false
+ drag=DialDrag(p.speed,offset:CGPoint(x:o.x*r,y:o.y*r),radius:r,fine:fine)
+ }
+ let speed=drag!.update(offset:CGPoint(x:q.x*r,y:q.y*r),dx:pos.x-origin.x,dy:origin.y-pos.y,fine:fine)
  if speed != p.speed{p.rate(speed)}
- drag=ended ? nil:motion
- }.frame(width:width*0.39,height:width*0.4).help("Turn the rim or drag the center to change speed · Hold ⇧ for fine control · Double-click for 100%").accessibilityLabel("Speed knob")
+ if ended{drag=nil;went=false}
+ }.frame(width:width*0.39,height:width*0.4).help("Click a number to go to that speed · Turn the rim or drag the center to change it · Hold ⇧ for fine control · Double-click the center for 100%")
+ .accessibilityElement().accessibilityLabel("Speed knob").accessibilityValue(String(p.speed)+"%").accessibilityAdjustableAction{p.nudge($0 == .increment,fine:false)}
+ .accessibilityAction(named:"25%"){turn(25)}.accessibilityAction(named:"50%"){turn(50)}.accessibilityAction(named:"75%"){turn(75)}.accessibilityAction(named:"100%"){turn(100)}
  }
  }
  .shadow(color:.black.opacity(0.6),radius:4,y:3)

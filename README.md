@@ -154,7 +154,7 @@ Your music and practice records are kept.
 1. Drop an audio or video file on the window, or paste a link and press **Download**.
 2. Press the space bar to play.
 3. Go to full screen (⌃⌘F). That is where you practice: the speed dial, transpose, loop and the large waveform are there.
-4. Turn the dial, or drag its number up and down or left and right, to slow down. Press **L** to loop from where you are. With a loop, the space bar always starts at its beginning, unless you put the playhead somewhere else. The volume number can be dragged in the same way.
+4. Click 25, 50, 75 or 100 on the dial, turn it, or drag its number up and down or left and right, to slow down. Press **L** to loop from where you are. With a loop, the space bar always starts at its beginning, unless you put the playhead somewhere else. The volume number can be dragged in the same way.
 5. Press **Mark**, beside the zoom, to mark the place you hear. Click a mark to go there, drag it to move it, double-click it to remove it.
 
 | Key | What it does |

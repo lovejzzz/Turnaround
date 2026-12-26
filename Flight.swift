@@ -212,11 +212,15 @@ final class Stage{
   }
   part("library",.lifted,leaf,in:shelf);part("search",.round(5),leaf,.trail,in:shelf);part("starred",.lifted,leaf,.trail,in:shelf)
   content("list",trail:172,leaf,in:on(1,.wide))
-  if extras.film==nil{ // a video, or no film: as wide as the box
+  if extras.film==nil{ // a video, or no film
    if let bs=s["banner"],let bw=w["banner"]{
     let room=box(bs,bw,in:on(2,.wide),radius:4),own=leaf.isWide ? bw:bs
     func across(_ r:CGRect)->CGRect{let h=r.width*own.height/max(1,own.width);return CGRect(x:r.minX,y:r.midY-h/2,width:r.width,height:h)}
-    if let l=cut(leaf,own,.plain){l.minificationFilter = .trilinear;put(l,across(bs),across(bw),in:room)}
+    if let fs=s["film"],let fw=w["film"]{ // the video grows, the logo beside it only moves
+     let dark=CALayer();dark.backgroundColor=Stage.solid;put(dark,bs,bw,in:room)
+     if let l=cut(leaf,leaf.isWide ? fw:fs,.plain){l.minificationFilter = .trilinear;put(l,fs,fw,in:room)}
+     part("logo",.lifted,leaf,in:room,small:CGRect(x:bs.minX+14,y:bs.midY-28,width:56,height:56))
+    }else if let l=cut(leaf,own,.plain){l.minificationFilter = .trilinear;put(l,across(bs),across(bw),in:room)}
    }
   }
   part("linkicon",.lifted,leaf,in:source);part("linktext",.lifted,leaf,in:source);for name in ["paste","rule","open"]{part(name,.lifted,leaf,.trail,in:source)}

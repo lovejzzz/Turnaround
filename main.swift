@@ -244,6 +244,7 @@ struct Cover:View {
  @AppStorage("noirMark") var modern=6
  @AppStorage("noir") var noir=true
  @State var page=true
+ var words=true
  var mark:Int{noir ? modern+10 : classic}
  @State var choosing=false
  func icon(_ index:Int)->some View{
@@ -265,13 +266,13 @@ struct Cover:View {
  }
  }.padding(18).background(Color(hex:page ? 0x101d23:0x281b15)).environment(\.colorScheme,.dark)
  }
- VStack(alignment:.leading,spacing:2){
+ if words{VStack(alignment:.leading,spacing:2){
  if noir{
  Text("TURNAROUND").font(.system(size:26,weight:.black)).tracking(-1.1).lineLimit(1).fixedSize().foregroundStyle(Color(hex:0xffeedb))
  }else{
  Text("Turnaround").font(.system(size:25,weight:.bold)).lineLimit(1).fixedSize()
  }
- }
+ }}
  }.frame(height:56)
  }
 }
@@ -395,6 +396,7 @@ struct CompletionFade:ViewModifier{
 }
 struct TapeProgress:View{
  let status:String
+ @AppStorage("caseHardware") private var skin=3
  static func percentage(_ message:String)->Double?{
  guard message.hasPrefix("Downloading "),message.hasSuffix("%"),let value=Double(message.dropFirst("Downloading ".count).dropLast()),value.isFinite else{return nil}
  return min(100,max(0,value))
@@ -407,35 +409,42 @@ struct TapeProgress:View{
  var body:some View{
  let pct=Self.percentage(status)
  let finishing=["Converting","Adding","Merging","Finishing","Downloaded"].contains{status.hasPrefix($0)}
- TimelineView(.animation(minimumInterval:1.0/24,paused:pct != nil || finishing)){time in
+ TimelineView(.animation(minimumInterval:1.0/24,paused:pct != nil)){time in
  let scan=time.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy:2.6)/2.6
- TapeWave(fill:(pct ?? (finishing ? 100:0))/100,scan:pct==nil && !finishing ? scan:nil,quiet:pct==nil ? room:0)
- .animation(.linear(duration:0.26),value:pct)
+ TapeWave(fill:(pct ?? (finishing ? 100:0))/100,scan:pct==nil ? scan:nil,quiet:pct==nil && !finishing ? room:0,glow:CaseStyle(skin).glow)
+ .animation(.easeOut(duration:0.45),value:pct)
  }
  }
 }
+/// A tape that fills from the left. While there is nothing to measure a light runs along it.
 struct TapeWave:View,Animatable{
  var fill:Double
  let scan:Double?
  let quiet:CGFloat
+ let glow:Color
  var animatableData:Double{get{fill}set{fill=newValue}}
  var body:some View{
  Canvas{ctx,size in
+ let end=size.width*fill
+ if end>0{
+ ctx.fill(Path(CGRect(x:0,y:0,width:end,height:size.height)),with:.linearGradient(Gradient(colors:[glow.opacity(0.34),glow.opacity(0.58)]),startPoint:.zero,endPoint:CGPoint(x:end,y:0)))
+ ctx.fill(Path(CGRect(x:0,y:0,width:end,height:size.height*0.45)),with:.color(.white.opacity(0.07)))
+ if fill<1{
+ ctx.fill(Path(CGRect(x:max(0,end-16),y:0,width:min(16,end),height:size.height)),with:.linearGradient(Gradient(colors:[glow.opacity(0),glow.opacity(0.5)]),startPoint:CGPoint(x:end-16,y:0),endPoint:CGPoint(x:end,y:0)))
+ ctx.fill(Path(CGRect(x:end-1.5,y:0,width:1.5,height:size.height)),with:.color(ivory))
+ }
+ }
  let count=Int(size.width/2)
  guard count>0 else{return}
  for j in 0..<count{
  let b=Double(j),x=b/Double(count)
  let ht=2+abs(sin(b*0.073)+cos(b*0.2))*abs(sin(b*3.75))*8
- let light:Double
- if let scan{let distance=abs(x-(scan*1.4-0.2));light=max(0,1-distance*5)}else{light=x<fill ? 1:0}
- let rect=CGRect(x:b*2,y:(size.height-ht)/2,width:1.25,height:ht)
- ctx.fill(Path(rect),with:.color(ivory.opacity(0.17+light*0.78)))
+ var light=0.0
+ if let scan{light=max(0,1-abs(x-(scan*1.4-0.2))*5)}
+ let clear=min(1,max(fill>0 ? 0.35:0.17,(b*2-quiet)/80)) // dim behind the writing
+ ctx.fill(Path(CGRect(x:b*2,y:(size.height-ht)/2,width:1.25,height:ht)),with:.color(ivory.opacity((0.13+light*(fill>0 ? 0.4:0.78))*clear)))
  }
  }
- .mask(GeometryReader{box in
- let dim=min(0.58,max(0.2,quiet/max(1,box.size.width)))
- LinearGradient(stops:[.init(color:.white.opacity(0.17),location:0),.init(color:.white.opacity(0.17),location:dim),.init(color:.white,location:dim+0.2),.init(color:.white,location:0.8),.init(color:.white.opacity(0.18),location:0.94)],startPoint:.leading,endPoint:.trailing)
- })
  .allowsHitTesting(false).accessibilityHidden(true)
  }
 }
@@ -709,7 +718,7 @@ struct Panel:View {
  if progress>0.5{
  Button{gallery=true}label:{Color.clear.contentShape(Rectangle()).frame(maxWidth:.infinity).frame(height:banner)}.buttonStyle(.plain).help("Change the banner").accessibilityLabel("Change the banner")
  }else{Spacer(minLength:0)}
- }.padding(.horizontal,14).frame(width:face,height:banner).background{Cinema(selection:validFilm(film),automatic:cycling,excluded:excluded,cue:filmCue,changed:{playingFilm=$0}).frame(width:face,height:banner).allowsHitTesting(false)}).frame(width:face,height:banner).clipShape(RoundedRectangle(cornerRadius:4)).glassPanel()
+ }.padding(.horizontal,14).frame(width:face,height:banner).background{Cinema(selection:validFilm(film),automatic:cycling,excluded:excluded,cue:filmCue,changed:{playingFilm=$0}).frame(width:face,height:banner).allowsHitTesting(false)},logo:{Cover(green:green,words:$0)}).frame(width:face,height:banner).clipShape(RoundedRectangle(cornerRadius:4)).glassPanel()
  .overlay(alignment:banner<156 ? .trailing:.bottomLeading){
  ZStack{
  if normal(job.link) != nil {

@@ -150,29 +150,39 @@ struct Projection:NSViewRepresentable{
  func updateNSView(_ v:Wall,context:Context){if v.picture.player !== film.screen{v.picture.player=film.screen};film.view=v}
  static func dismantleNSView(_ v:Wall,coordinator:()){v.picture.player=nil}
 }
-/// The banner, or the video while one is loaded.
-struct Screen<Banner:View>:View{
+/// The banner, or the video while one is loaded: at the right, as high as the box, with the logo in the dark beside it.
+struct Screen<Banner:View,Logo:View>:View{
  let player:Player
  let banner:Banner
+ let logo:(Bool)->Logo // with its writing, or the mark alone
  @State private var showing=false
  @State private var film:Film?
  @State private var still:NSImage?
  @Environment(\.accessibilityReduceMotion) private var reduced
+ private var aspect:CGFloat{
+  if let a=film?.aspect,a>0{return a}
+  if let s=still?.size,s.width>0,s.height>0{return s.width/s.height}
+  return 16/9
+ }
  var body:some View{
   ZStack{
    if showing{
     GeometryReader{box in
-     ZStack{
+     let w=min(box.size.width,box.size.height*aspect),room=box.size.width-w
+     ZStack(alignment:.trailing){
       Color.black
-      if let still{ // beside the picture its own colours, far out of focus
-       Image(nsImage:still).resizable().scaledToFill().frame(width:box.size.width,height:box.size.height).clipped().blur(radius:28,opaque:true).opacity(0.34)
-       if film==nil{Image(nsImage:still).resizable().scaledToFit()}
+      ZStack{
+       if film==nil,let still{Image(nsImage:still).resizable().scaledToFit()}
+       if let film{Projection(film:film)}
+      }.frame(width:w,height:min(box.size.height,w/aspect)).part("film")
+      .overlay(alignment:.leading){ // it comes out of the dark, like the banners
+       if room>8{LinearGradient(colors:[.black,.clear],startPoint:.leading,endPoint:.trailing).frame(width:min(26,w*0.06))}
       }
-      if let film{Projection(film:film)}
      }.frame(width:box.size.width,height:box.size.height).clipped()
-    }.contentShape(Rectangle()).onTapGesture{player.toggle()}
-    .help("Click to play or pause").accessibilityElement().accessibilityLabel("Video").accessibilityAddTraits(.isButton).accessibilityAction{player.toggle()}
-    .transition(.opacity)
+     .contentShape(Rectangle()).onTapGesture{player.toggle()}
+     .help("Click to play or pause").accessibilityElement().accessibilityLabel("Video").accessibilityAddTraits(.isButton).accessibilityAction{player.toggle()}
+     .overlay(alignment:.leading){if room>=78{logo(room>=262).part("logo").padding(.leading,14)}}
+    }.transition(.opacity)
    }else{banner.transition(.opacity)}
   }.animation(reduced ? nil:.easeInOut(duration:0.24),value:showing)
   .onReceive(player.$hasFilm.removeDuplicates()){showing=$0}.onReceive(player.$film){film=$0}.onReceive(player.$image){still=$0}

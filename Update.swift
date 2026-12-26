@@ -156,6 +156,12 @@ import SwiftUI
 struct UpdateRow:View{
  @ObservedObject private var update=Update.shared
  let ivory:Color
+ @AppStorage("caseHardware") private var skin=3
+ private var current:Bool{if case .current=update.state{return true};return false}
+ /// How far the download is; full while the new version is put in place.
+ private var filled:Double?{
+  switch update.state{case .loading(_,let n):return Double(n)/100;case .installing:return 1;default:return nil}
+ }
  private var line:(String,String?){ // what it says, and the word to press
   switch update.state{
   case .idle:return ("Check for Updates",nil)
@@ -172,11 +178,19 @@ struct UpdateRow:View{
    Button{if case .found=update.state{update.install()}else{update.check()}}label:{
     HStack(spacing:8){
      Text(line.0).font(.system(size:13,weight:.semibold)).monospacedDigit().lineLimit(4).multilineTextAlignment(.leading).fixedSize(horizontal:false,vertical:true)
+     if current{Image(systemName:"checkmark.circle.fill").font(.system(size:15,weight:.bold)).symbolRenderingMode(.palette).foregroundStyle(.white,Color(hex:0x2fb457)).transition(.scale(scale:0.4).combined(with:.opacity)).accessibilityHidden(true)}
      Spacer(minLength:6)
-     if update.busy{ProgressView().controlSize(.small)}
+     if filled != nil{EmptyView()}
+     else if update.busy{ProgressView().controlSize(.small)}
      else if let word=line.1{Text(word).font(.system(size:12,weight:.bold)).foregroundStyle(Color(nsColor:WaveMark.middle)).fixedSize()}
      else{Image(systemName:"arrow.triangle.2.circlepath").font(.system(size:11,weight:.bold)).foregroundStyle(ivory.opacity(0.62)).accessibilityHidden(true)}
-    }.foregroundStyle(ivory).padding(.horizontal,13).padding(.vertical,8).frame(minHeight:38).glassPanel().contentShape(Rectangle())
+    }.foregroundStyle(ivory).padding(.horizontal,13).padding(.vertical,8).frame(minHeight:38)
+    .background{if let filled{
+     TimelineView(.animation(minimumInterval:1.0/24,paused:filled<1)){time in
+      TapeWave(fill:filled,scan:filled<1 ? nil:time.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy:2.6)/2.6,quiet:0,glow:CaseStyle(skin).glow).animation(.easeOut(duration:0.35),value:filled)
+     }.clipShape(RoundedRectangle(cornerRadius:4))
+    }}
+    .glassPanel().contentShape(Rectangle()).animation(.easeOut(duration:0.25),value:current)
    }.buttonStyle(.plain).allowsHitTesting(!update.busy)
    if case .found=update.state,!update.notes.isEmpty{
     VStack(alignment:.leading,spacing:4){ForEach(update.notes,id:\.self){Text("• "+$0).font(.system(size:12)).fixedSize(horizontal:false,vertical:true)}}.engraved().padding(.horizontal,5)
