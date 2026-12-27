@@ -436,8 +436,7 @@ extension Player{
      if !asNew{Edit.dropAside(file)}
      // another song may be on by now
      if self.file==file{
-      let home=folder.standardizedFileURL.resolvingSymlinksInPath().path+"/"
-      self.loadFile(made,autoplay:false,fromStart:true,recent:made.path.hasPrefix(home) ? String(made.path.dropFirst(home.count)):nil,again:true)
+      self.loadFile(made,autoplay:false,fromStart:true,recent:Places.named(made),again:true)
      }
      NotificationCenter.default.post(name:.edited,object:nil)
     case .failure(let error):if !(error is Edit.Stopped){self.editProblem=error.localizedDescription}

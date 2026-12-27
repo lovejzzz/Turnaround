@@ -670,7 +670,7 @@ class Player: ObservableObject {
  else if let path=settings.string(forKey:"practiceFile"),Player.accepts(URL(fileURLWithPath:path)){loadFile(URL(fileURLWithPath:path),autoplay:false)}
  else if let name=settings.string(forKey:"recent"){
  if name.contains("/"){load(name)}
- else if let groups=try? fm.contentsOfDirectory(at:folder,includingPropertiesForKeys:nil,options:.skipsHiddenFiles){
+ else if let groups=try? fm.contentsOfDirectory(at:homeFolder,includingPropertiesForKeys:nil,options:.skipsHiddenFiles){
  for group in groups where fm.fileExists(atPath:group.appendingPathComponent(name).path){
  load(group.lastPathComponent+"/"+name);break
  }
@@ -678,8 +678,8 @@ class Player: ObservableObject {
  }
  }
  func load(_ name:String,autoplay:Bool=false,fromStart:Bool=false){
- let url=folder.appendingPathComponent(name).standardizedFileURL.resolvingSymlinksInPath()
- guard url.deletingLastPathComponent().deletingLastPathComponent().path==folder.resolvingSymlinksInPath().path, fm.fileExists(atPath:url.path) else{return}
+ let url=Places.file(name).standardizedFileURL.resolvingSymlinksInPath()
+ guard Places.holds(url), fm.fileExists(atPath:url.path) else{return}
  loadFile(url,autoplay:autoplay,fromStart:fromStart,recent:name)
  }
  static func still(_ url:URL)->Data{
@@ -904,6 +904,8 @@ struct Wave:View,Animatable{
  let amber=Color(hex:0xffb26b)
  /// The space at both ends inside the frame. A click there means the very beginning or the very end.
  static let gutter:CGFloat=8
+ /// The row under the picture in full screen: how far a loop or a chosen piece goes, and the key that takes it away.
+ static let foot:CGFloat=34
  /// The moment at a place in the picture. A hair's breadth is a tenth of a second when a whole song is shown, so the first
  /// points are the very beginning, also when just a little of it is hidden on the left.
  static func moment(_ x:Double,_ width:Double,_ begin:Double,_ shown:Double)->Double{
@@ -974,7 +976,7 @@ struct Wave:View,Animatable{
  ctx.fill(flag,with:.color(.white))
  }.background(Color.black.opacity(0.36)).contentShape(Rectangle())
  let selectionRange=draft ?? p.shownRange
- let top=p.crown(expansion),height=max(1,box.size.height-24*expansion-top)
+ let top=p.crown(expansion),height=max(1,box.size.height-Self.foot*expansion-top)
  let zones=selectionRange.map{TrimZones(left:($0.lowerBound-begin)*w/d,right:($0.upperBound-begin)*w/d,width:w)}
  let active=edge ?? hoverEdge
  ZStack(alignment:.topLeading){
@@ -984,7 +986,7 @@ struct Wave:View,Animatable{
  let left=max(0,lo),right=min(w,hi)
  if right >= left{
  LoopCaption(p:p,range:r,left:left,right:right,width:w,ink:amber,editing:draft != nil)
- .frame(width:w,height:24).offset(y:height+top).opacity(expansion)
+ .frame(width:w,height:Self.foot).offset(y:height+top).opacity(expansion)
  }
  ForEach(0..<2,id:\.self){side in
  let x=side==0 ? lo:hi
@@ -1274,7 +1276,7 @@ struct CaptionKey:View{
  @State private var hover=false
  var body:some View{
  Button{act();hover=false}label:{
- Image(systemName:symbol).font(.system(size:symbol=="xmark" ? 17:14,weight:.bold)).foregroundStyle(hover ? Color.white:ink.opacity(0.72)).frame(width:32,height:28).background(hover ? Color.orange.opacity(0.35):Color.clear,in:Circle()).shadow(color:ink.opacity(hover ? 1:0),radius:4).contentShape(Rectangle())
+ Image(systemName:symbol).font(.system(size:symbol=="xmark" ? 22:18,weight:.bold)).foregroundStyle(hover ? Color.white:ink.opacity(0.72)).frame(width:40,height:32).background(hover ? Color.orange.opacity(0.35):Color.clear,in:Circle()).shadow(color:ink.opacity(hover ? 1:0),radius:4).contentShape(Rectangle())
  }.buttonStyle(.plain).onHover{hover=$0}.animation(.easeOut(duration:0.12),value:hover).accessibilityLabel(label)
  }
 }
@@ -1285,7 +1287,7 @@ struct LoopCaption:View{
  let ink:Color
  let editing:Bool
  static func mid(_ l:CGFloat,_ r:CGFloat,_ w:CGFloat)->CGFloat{
- min(w-81,max(81,(l+r)/2))
+ min(w-104,max(104,(l+r)/2))
  }
  func time(_ t:Double)->String{
  if range.upperBound-range.lowerBound<1 {
@@ -1296,19 +1298,19 @@ struct LoopCaption:View{
  }
  var body:some View{
  let center=Self.mid(left,right,width)
- let a=max(54,min(left,center-27))
- let b=min(width-54,max(right,center+27))
+ let a=max(70,min(left,center-34))
+ let b=min(width-70,max(right,center+34))
  ZStack(alignment:.topLeading){
  Path{path in
- path.move(to:CGPoint(x:a,y:12));path.addLine(to:CGPoint(x:center-14,y:12))
- path.move(to:CGPoint(x:center+14,y:12));path.addLine(to:CGPoint(x:b,y:12))
- }.stroke(ink.opacity(0.75),style:StrokeStyle(lineWidth:1.2,dash:[4,3])).allowsHitTesting(false)
- CaptionKey(ink:ink,label:"Delete the loop"){p.clearLoop()}.help("Delete the loop").allowsHitTesting(!editing).position(x:center,y:10)
+ path.move(to:CGPoint(x:a,y:17));path.addLine(to:CGPoint(x:center-18,y:17))
+ path.move(to:CGPoint(x:center+18,y:17));path.addLine(to:CGPoint(x:b,y:17))
+ }.stroke(ink.opacity(0.75),style:StrokeStyle(lineWidth:1.6,dash:[5,4])).allowsHitTesting(false)
+ CaptionKey(ink:ink,label:"Delete the loop"){p.clearLoop()}.help("Delete the loop").allowsHitTesting(!editing).position(x:center,y:17)
  Button{p.seek(range.lowerBound)}label:{
- Text(time(range.lowerBound)).frame(width:50,height:22,alignment:.trailing).contentShape(Rectangle())
- }.help("Go to the start of the loop").position(x:a-29,y:12).allowsHitTesting(!editing)
- Text(time(range.upperBound)).frame(width:50,height:22,alignment:.leading).position(x:b+29,y:12).allowsHitTesting(false)
- }.font(.system(size:11,weight:.semibold,design:.monospaced)).lineLimit(1).minimumScaleFactor(0.72).foregroundStyle(ink).buttonStyle(.plain)
+ Text(time(range.lowerBound)).frame(width:64,height:30,alignment:.trailing).contentShape(Rectangle())
+ }.help("Go to the start of the loop").position(x:a-38,y:17).allowsHitTesting(!editing)
+ Text(time(range.upperBound)).frame(width:64,height:30,alignment:.leading).position(x:b+38,y:17).allowsHitTesting(false)
+ }.font(.system(size:15,weight:.semibold,design:.monospaced)).lineLimit(1).minimumScaleFactor(0.72).foregroundStyle(ink).buttonStyle(.plain)
  }
 }
 

@@ -67,18 +67,18 @@ final class Listing:ObservableObject{
  guard spotify else{
  let tail=try! NSRegularExpression(pattern:"^[^.].*\\[([A-Za-z0-9_-]{11})\\] - "+(kind.contains(".") ? NSRegularExpression.escapedPattern(for:kind)+"$":kind+"\\.(?!"+(kind=="audio" ? "mp3$|flac$|ogg$|wav$|":"")+"part$)[a-z0-9]+$"))
  var found=Set<String>()
- for album in (try? fm.contentsOfDirectory(atPath:folder.path)) ?? []{
- for name in (try? fm.contentsOfDirectory(atPath:folder.appendingPathComponent(album).path)) ?? []{
- if let hit=tail.firstMatch(in:name,range:NSRange(name.startIndex...,in:name)),!Library.isOut(folder.appendingPathComponent(album+"/"+name)){found.insert(String(name[Range(hit.range(at:1),in:name)!]))}
+ for root in Places.all{for album in (try? fm.contentsOfDirectory(atPath:root.path)) ?? []{
+ for name in (try? fm.contentsOfDirectory(atPath:root.appendingPathComponent(album).path)) ?? []{
+ if let hit=tail.firstMatch(in:name,range:NSRange(name.startIndex...,in:name)),!Library.isOut(root.appendingPathComponent(album+"/"+name)){found.insert(String(name[Range(hit.range(at:1),in:name)!]))}
  }
- }
+ }}
  return found
  }
  let notes=fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Caches/local.tianxing.spotdlmac")
  return Set(rows.lazy.map(\.id).filter{id in
  guard let data=try? Data(contentsOf:notes.appendingPathComponent(id+"."+kind+".json")),let note=try? JSONSerialization.jsonObject(with:data) as? [Any],note.count==3,
  let path=note[0] as? String,let size=note[1] as? Int else{return false}
- let file=folder.appendingPathComponent(path)
+ let file=Places.file(path)
  return (try? fm.attributesOfItem(atPath:file.path)[.size] as? Int)==size && !Library.isOut(file)
  })
  }
@@ -307,7 +307,7 @@ extension Job{
  for line in lines{
  if line.hasPrefix("@item "){title=titles[String(line.dropFirst(6))] ?? "";part=0}
  else if line.hasPrefix("@part "){part=max(part,Double(line.dropFirst(6)) ?? 0)}
- else if line.hasPrefix("@local "){Library.takeBack(folder.appendingPathComponent(String(line.dropFirst(7))));got+=1;part=0;came=true}
+ else if line.hasPrefix("@local "){Library.takeBack(Places.file(String(line.dropFirst(7))));got+=1;part=0;came=true}
  else if line.hasPrefix("@failed"){
  missed+=1;part=0
  let words=line.dropFirst(8).split(separator:" ",maxSplits:1).map(String.init)
@@ -335,7 +335,7 @@ extension Job{
  let done=got
  DispatchQueue.main.async{
  self.running=false;self.control=nil;self.step=""
- if self.cancelling{self.cancelling=false;self.status=done==0 ? "Canceled":"Canceled · \(done) of \(n) downloaded";return}
+ if self.cancelling{self.cancelling=false;self.status=done==0 ? "":"Canceled · \(done) of \(n) downloaded";return}
  self.ready=done>0 || all;self.error = !all
  switch halt{
  case "busy":self.status="\(done) of \(n) downloaded. YouTube wants a break, try the rest later."

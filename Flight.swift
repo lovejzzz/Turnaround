@@ -234,10 +234,9 @@ final class Stage{
     }else if let l=cut(leaf,own,.plain){l.minificationFilter = .trilinear;put(l,across(bs),across(bw),in:room)}
    }
   }
-  part("linkicon",.lifted,leaf,in:source);part("linktext",.lifted,leaf,in:source);for name in ["paste","rule","open"]{part(name,.lifted,leaf,.trail,in:source)}
+  if s["status"] != nil,w["status"] != nil{bar("status",170,0,150,leaf,in:source)}else{part("linkicon",.lifted,leaf,in:source);part("linktext",.lifted,leaf,in:source);for name in ["paste","fresh","video","details","rule","open"]{part(name,.lifted,leaf,.trail,in:source)}}
   part("format",.lifted,leaf,in:source);part("type",.round(4),leaf,in:source);bar("download",56,170,56,leaf,in:source)
-  part("folder",.lifted,leaf,in:source);part("video",.lifted,leaf,.trail,in:source);part("fresh",.lifted,leaf,.trail,in:source)
-  bar("status",170,0,90,leaf,in:source);part("preview",.round(8),leaf,in:source)
+  part("preview",.round(8),leaf,in:source)
   // the display and the waveform; where the display makes room the mixer comes in, fixed to its right end
   part("record",.disc,leaf,in:deck);part("kind",.lifted,leaf,in:deck);part("title",.lifted,leaf,in:deck);part("artist",.lifted,leaf,in:deck)
   trace(leaf,in:on(3,.wide))

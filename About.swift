@@ -1,8 +1,16 @@
 import SwiftUI
+import Combine
 
 struct Release{let version,date:String,notes:[String]}
 /// What each version brought, newest first. build.sh stops when the version it builds is missing here.
 let releases:[Release]=[
+ Release(version:"1.71",date:"Dec 27, 2026",notes:[
+  "The link field shows the download now: how far it is, and when it is done. Click it to enter the next link.",
+  "When a download is done, a folder appears beside it: it shows the song in Finder. To open a file, drop it on the window or press ⌘O.",
+  "Choose where downloads are saved: click the wave at the top, then Settings. Songs you already have stay in the library.",
+  "Turnaround looks for a new version when it opens. You can switch this off in Settings.",
+  "In full screen the waveform is higher, and the times and the cross under a loop are larger.",
+  "The small window has more room for the library."]),
  Release(version:"1.70",date:"Dec 27, 2026",notes:[
   "In full screen every song in the library has a pair of scissors to edit it, and a waste basket to remove or delete it.",
   "Press B while you edit: the mouse becomes a blade and cuts wherever you click. B or Esc brings the arrow back. Marks have the key M there.",
@@ -131,11 +139,14 @@ final class WaveKey:NSButton,NSPopoverDelegate{
  private var closing:TimeInterval = -1
  private var pressed:NSEvent?
  private var escape:Any?
+ private var news=false{didSet{if news != oldValue{needsDisplay=true;toolTip=news ? "A new version is here":"About Turnaround";setAccessibilityLabel(toolTip!)}}}
+ private var listening:AnyCancellable?
  init(){
   super.init(frame:.zero)
   title="";isBordered=false;focusRingType = .exterior;setButtonType(.momentaryChange)
   toolTip="About Turnaround";setAccessibilityLabel("About Turnaround")
   target=self;action=#selector(show)
+  listening=MainActor.assumeIsolated{Update.shared.$state.sink{[weak self] s in if case .found=s{self?.news=true}else{self?.news=false}}}
  }
  required init?(coder:NSCoder){fatalError()}
  override var mouseDownCanMoveWindow:Bool{false}
@@ -167,11 +178,15 @@ final class WaveKey:NSButton,NSPopoverDelegate{
    (isHighlighted ? color.blended(withFraction:0.3,of:.black)!:hovered ? color.blended(withFraction:0.45,of:.white)!:color).setFill()
    NSBezierPath(roundedRect:NSRect(x:bounds.midX+CGFloat(i-3)*5-1,y:bounds.midY-h/2,width:2,height:h),xRadius:1,yRadius:1).fill()
   }
+  if news{ // a lamp beside the wave: a new version waits
+   let lamp=NSRect(x:bounds.midX+19,y:isFlipped ? bounds.midY-9:bounds.midY+4,width:5,height:5)
+   WaveMark.middle.setFill();NSBezierPath(ovalIn:lamp).fill()
+  }
  }
- @objc func show(){
-  if let about{about.close();return}
-  guard let window,window.attachedSheet==nil,(window as? ChassisWindow)?.flight?.busy != true else{return}
-  let host=NSHostingController(rootView:About())
+ @objc func show(){if let about{about.close()}else{present(.front)}}
+ func present(_ page:About.Page){
+  guard about==nil,let window,window.attachedSheet==nil,(window as? ChassisWindow)?.flight?.busy != true else{return}
+  let host=NSHostingController(rootView:About(page:page){[weak self] in self?.chooseFolder()})
   host.sizingOptions=[.preferredContentSize]
   let item=NSPopover();item.behavior = .transient;item.appearance=NSAppearance(named:.darkAqua);item.contentViewController=host;item.delegate=self
   item.show(relativeTo:bounds.insetBy(dx:0,dy:4),of:self,preferredEdge:.maxY);about=item
@@ -184,6 +199,20 @@ final class WaveKey:NSButton,NSPopoverDelegate{
    back.autoresizingMask=[.width,.height];frame.addSubview(back,positioned:.below,relativeTo:host.view)
   }
  }
+ /// The window for choosing hangs from the main window; afterwards the settings are there again.
+ private func chooseFolder(){
+  guard let window else{return}
+  dismiss()
+  let panel=NSOpenPanel()
+  panel.canChooseFiles=false;panel.canChooseDirectories=true;panel.canCreateDirectories=true;panel.allowsMultipleSelection=false
+  panel.directoryURL=fm.fileExists(atPath:folder.path) ? folder:homeFolder.deletingLastPathComponent()
+  panel.message="Choose where downloads are saved";panel.prompt="Choose"
+  panel.beginSheetModal(for:window){[weak self] answer in
+   var problem=""
+   if answer == .OK,let url=panel.url{do{try Places.choose(url)}catch{problem=error.localizedDescription}}
+   DispatchQueue.main.asyncAfter(deadline:.now()+0.35){self?.present(.settings(problem))} // when the sheet is gone
+  }
+ }
  private func done(){if let escape{NSEvent.removeMonitor(escape)};escape=nil;about=nil}
  /// Before full screen: it would stay behind in the air.
  func dismiss(){about?.animates=false;about?.close()}
@@ -191,13 +220,18 @@ final class WaveKey:NSButton,NSPopoverDelegate{
 }
 struct About:View{
  @AppStorage("caseHardware") private var skin=3
- @State private var history=false
+ enum Page:Equatable{case front,history,settings(String);static let setup=Page.settings("")}
+ @State var page=Page.front
+ var change:()->Void={}
+ @AppStorage(Places.key) private var downloads=""
  @State private var grown=false
+ @State private var pointed=false
+ @AppStorage(Update.quietly) private var quietly=true
  @Environment(\.accessibilityReduceMotion) private var still
  private var version:String{Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""}
  private var ivory:Color{CaseStyle(skin).text}
  var body:some View{
-  Group{if history{changes}else{front}}
+  Group{switch page{case .front:front;case .history:changes;case .settings(let problem):settings(problem)}}
   .padding(14).frame(width:340)
   .background(Plate(bottom:6)).padding(8).background(Color(hex:0x191715))
   .environment(\.caseID,CaseStyle(skin).id).environment(\.colorScheme,.dark)
@@ -213,23 +247,60 @@ struct About:View{
     }.frame(height:58).accessibilityHidden(true)
     Text("TURNAROUND").font(.system(size:30,weight:.black)).tracking(-1.3).foregroundStyle(Color(hex:0xffeedb))
    }.frame(maxWidth:.infinity).frame(height:154).glassPanel()
-   Button{history=true}label:{
+   Button{page = .setup}label:{
     HStack(spacing:8){
-     Text("Version "+version).font(.system(size:13,weight:.semibold)).monospacedDigit()
+     Text("Settings").font(.system(size:13,weight:.semibold))
      Spacer()
-     Text("What’s new").font(.system(size:12)).foregroundStyle(ivory.opacity(0.62))
      Image(systemName:"chevron.right").font(.system(size:10,weight:.bold)).foregroundStyle(ivory.opacity(0.62))
     }.foregroundStyle(ivory).padding(.horizontal,13).frame(height:38).glassPanel().contentShape(Rectangle())
-   }.buttonStyle(.plain).help("See what changed in each version").accessibilityLabel("Version "+version+", what’s new")
+   }.buttonStyle(.plain).help("Choose where downloads are saved")
    UpdateRow(ivory:ivory)
-   Text("Made by Tian Xing").font(.system(size:13,weight:.semibold)).engraved().padding(.vertical,2)
+   VStack(spacing:1){
+    Button{page = .history}label:{
+     Text("Version "+version).font(.system(size:12,weight:.semibold)).monospacedDigit().underline(pointed).engraved().opacity(pointed ? 1:0.72).padding(.horizontal,12).padding(.vertical,4).contentShape(Rectangle())
+    }.buttonStyle(.plain).onHover{pointed=$0}.onDisappear{pointed=false}.help("What’s new").accessibilityLabel("Version "+version+", what’s new")
+    Text("Made by Tian Xing").font(.system(size:13,weight:.semibold)).engraved().padding(.bottom,2)
+   }
   }.onAppear{grown=true}
+ }
+ private func back(_ title:String)->some View{
+  Button{page = .front}label:{
+   HStack(spacing:7){Image(systemName:"chevron.left").font(.system(size:11,weight:.bold));Text(title).font(.system(size:16,weight:.bold))}.engraved().contentShape(Rectangle())
+  }.buttonStyle(.plain).padding(.horizontal,3).help("Back").accessibilityLabel("Back")
+ }
+ private func key(_ title:String,_ act:@escaping()->Void)->some View{
+  Button(action:act){Text(title).font(.system(size:13,weight:.semibold)).foregroundStyle(ivory).frame(maxWidth:.infinity).frame(height:36).glassPanel().contentShape(Rectangle())}.buttonStyle(.plain)
+ }
+ private func settings(_ problem:String)->some View{
+  VStack(alignment:.leading,spacing:10){
+   back("Settings")
+   Button(action:Places.show){
+    VStack(alignment:.leading,spacing:6){
+     Text("Download Folder").font(.system(size:13,weight:.semibold))
+     HStack(alignment:.firstTextBaseline,spacing:8){
+      Image(systemName:"folder").font(.system(size:12))
+      Text(((downloads.isEmpty ? homeFolder.path:downloads) as NSString).abbreviatingWithTildeInPath).font(.system(size:12)).lineLimit(3).multilineTextAlignment(.leading).fixedSize(horizontal:false,vertical:true)
+     }.foregroundStyle(ivory.opacity(0.75))
+     if !problem.isEmpty{Text(problem).font(.system(size:12)).foregroundStyle(.orange).fixedSize(horizontal:false,vertical:true)}
+    }.foregroundStyle(ivory).padding(13).frame(maxWidth:.infinity,alignment:.leading).glassPanel().contentShape(Rectangle())
+   }.buttonStyle(.plain).help("Show this folder in Finder")
+   HStack(spacing:10){
+    if !downloads.isEmpty{key("Use Default"){page = .setup;Places.reset()}.help("Back to "+(homeFolder.path as NSString).abbreviatingWithTildeInPath)}
+    key("Change…",change)
+   }
+   Text("New downloads go here. Songs you already have stay where they are, and stay in the library.").font(.system(size:12,weight:.medium)).engraved().fixedSize(horizontal:false,vertical:true).padding(.horizontal,3)
+   Button{quietly.toggle()}label:{
+    HStack(spacing:10){
+     Tick(mark:quietly ? .on:.off)
+     Text("Check for updates when Turnaround opens").font(.system(size:13,weight:.semibold)).lineLimit(1).minimumScaleFactor(0.85)
+     Spacer(minLength:0)
+    }.foregroundStyle(ivory).padding(.horizontal,13).frame(height:38).glassPanel().contentShape(Rectangle())
+   }.buttonStyle(.plain).accessibilityLabel("Check for updates when Turnaround opens").accessibilityValue(quietly ? "On":"Off").accessibilityAddTraits(.isToggle)
+  }
  }
  private var changes:some View{
   VStack(alignment:.leading,spacing:10){
-   Button{history=false}label:{
-    HStack(spacing:7){Image(systemName:"chevron.left").font(.system(size:11,weight:.bold));Text("What’s New").font(.system(size:16,weight:.bold))}.engraved().contentShape(Rectangle())
-   }.buttonStyle(.plain).padding(.horizontal,3).help("Back").accessibilityLabel("Back")
+   back("What’s New")
    ScrollView{
     VStack(alignment:.leading,spacing:0){
      ForEach(releases,id:\.version){item in

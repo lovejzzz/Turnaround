@@ -121,7 +121,7 @@ struct EditTape:View{
   }
  }
  private func plan(_ size:CGSize)->Plan{
-  let axis=max(0.00001,p.axis),top=p.crown(expansion),h=max(1,size.height-24*expansion-top)
+  let axis=max(0.00001,p.axis),top=p.crown(expansion),h=max(1,size.height-Wave.foot*expansion-top)
   return Plan(cuts:draft ?? p.edit ?? .all,whole:p.editWhole,w:max(1,size.width),begin:start*axis,d:axis*span,h:h,top:top)
  }
  /// The seam that is just being cut: the piece at its left.
@@ -312,10 +312,10 @@ struct EditTape:View{
   let seen=q.gaps.filter{$0.2>=0.05 && $0.1>0 && $0.0<q.w}.map{((max(0,$0.0)+min(q.w,$0.1))/2,$0.2)}
   var kept=[(CGFloat,Double)](),edge:CGFloat = -100
   let basket=basketPlace(q)
-  for o in seen{let x=min(q.w-20,max(24,o.0));if x-edge>=54,x<=q.w-20,basket.map{abs($0-x)>=44} != false{kept.append((x,o.1));edge=x}}
+  for o in seen{let x=min(q.w-28,max(30,o.0));if x-edge>=68,x<=q.w-28,basket.map{abs($0-x)>=54} != false{kept.append((x,o.1));edge=x}}
   return ForEach(Array(kept.enumerated()),id:\.offset){_,o in
-   Text(String(format:"−%.1f s",o.1)).font(.system(size:10,weight:.medium,design:.monospaced)).foregroundStyle(ivory.opacity(0.7)).fixedSize()
-   .position(x:o.0,y:q.top+q.h+12)
+   Text(String(format:"−%.1f s",o.1)).font(.system(size:13,weight:.medium,design:.monospaced)).foregroundStyle(ivory.opacity(0.7)).fixedSize()
+   .position(x:o.0,y:q.top+q.h+17)
   }.allowsHitTesting(false)
  }
  /// From where to where the chosen piece or grey part goes.
@@ -327,19 +327,19 @@ struct EditTape:View{
  }
  private func basketPlace(_ q:Plan)->CGFloat?{
   guard let (a,b)=choice(q),b>0,a<q.w else{return nil}
-  return min(q.w-16,max(16,(max(0,a)+min(q.w,b))/2))
+  return min(q.w-20,max(20,(max(0,a)+min(q.w,b))/2))
  }
  /// Under the chosen piece, as under a loop: how far it goes, and the waste basket that takes it out.
  @ViewBuilder private func chosen(_ q:Plan)->some View{
   if let x=basketPlace(q),let (a,b)=choice(q){
-   let grey=p.editGap != nil,l=max(0,a)+30,r=min(q.w,b)-30,what=grey ? "Take the grey away and close up":"Take this piece out"
+   let grey=p.editGap != nil,l=max(0,a)+34,r=min(q.w,b)-34,what=grey ? "Take the grey away and close up":"Take this piece out"
    ZStack(alignment:.topLeading){
     Path{t in
-     if x-14>l{t.move(to:CGPoint(x:l,y:12));t.addLine(to:CGPoint(x:x-14,y:12))}
-     if r>x+14{t.move(to:CGPoint(x:x+14,y:12));t.addLine(to:CGPoint(x:r,y:12))}
-    }.stroke(Self.tint.opacity(0.75),style:StrokeStyle(lineWidth:1.2,dash:[4,3])).allowsHitTesting(false)
-    CaptionKey(symbol:"trash.fill",ink:Self.tint,label:what){p.deletePiece()}.help(what+"  (Delete)").position(x:x,y:10)
-   }.frame(width:q.w,height:24).offset(y:q.top+q.h)
+     if x-18>l{t.move(to:CGPoint(x:l,y:17));t.addLine(to:CGPoint(x:x-18,y:17))}
+     if r>x+18{t.move(to:CGPoint(x:x+18,y:17));t.addLine(to:CGPoint(x:r,y:17))}
+    }.stroke(Self.tint.opacity(0.75),style:StrokeStyle(lineWidth:1.6,dash:[5,4])).allowsHitTesting(false)
+    CaptionKey(symbol:"trash.fill",ink:Self.tint,label:what){p.deletePiece()}.help(what+"  (Delete)").position(x:x,y:17)
+   }.frame(width:q.w,height:Wave.foot).offset(y:q.top+q.h)
   }
  }
  /// In the small window there is no other place for the keys than on the tape.

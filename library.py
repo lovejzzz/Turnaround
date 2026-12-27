@@ -225,8 +225,7 @@ def dress(old,new,title=None):
 
 def note(old,new):
     """The downloader knows a song by the size and time of its file."""
-    try:name=str(old.relative_to(base.resolve()))
-    except ValueError:return
+    name=str(old.relative_to(base.resolve())) if old.is_relative_to(base.resolve()) else str(old)
     st=new.stat()
     for memo in (Path.home()/"Library/Caches/local.tianxing.spotdlmac").glob("*.json"):
         try:
@@ -244,15 +243,17 @@ if __name__=="__main__" and sys.argv[1:2]==["--make"]: # song, sound, "from,to,f
     print(json.dumps(make(Path(sys.argv[2]),Path(sys.argv[3]),list(zip(spots[::2],spots[1::2])),sys.argv[5],*sys.argv[6:7])))
     sys.exit(0)
 
-if __name__=="__main__" and sys.argv[1:2]==["--import"]:
+if __name__=="__main__" and sys.argv[1:2]==["--import"]: # file, folder of the library
+    if sys.argv[3:]:base=Path(sys.argv[3])
     print(add_file(Path(sys.argv[2])))
     sys.exit(0)
 
 cache=Path.home()/"Library/Caches/local.tianxing.spotdlmac/artwork"
 cache.mkdir(exist_ok=True,parents=True)
-for path in base.glob("*/*"):
+roots=list(dict.fromkeys([base,*map(Path,sys.argv[2:] if sys.argv[1:2]==["--list"] else [])])) # the standard folder, and others that downloads went to
+for root,path in ((r,p) for r in roots for p in r.glob("*/*")):
  try:
-    if not path.is_file() or path.resolve().parent.parent!=base.resolve() or path.suffix==".part" or path.name.startswith("."):continue
+    if not path.is_file() or path.resolve().parent.parent!=root.resolve() or path.suffix==".part" or path.name.startswith("."):continue
     if path.suffix.lower() not in (".flac",".wav",".mp3",".m4a",".ogg",".opus",".aac",".weba",".aiff",*films) and subprocess.run(["/usr/bin/xattr","-p","local.spotider.imported",path],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode!=0:continue
     st=path.stat()
     key=sha256(str(path).encode()).hexdigest()[:20]
@@ -273,7 +274,7 @@ for path in base.glob("*/*"):
             if picture:cover.write_bytes(picture)
         else:
             subprocess.run([tool("ffmpeg"),"-nostdin","-loglevel","error","-i",str(path),"-map","0:v:0","-frames:v","1","-vf","scale=512:-1",str(cover)],stderr=subprocess.DEVNULL)
-        row=dict(name=str(path.relative_to(base)),title=tags.get("title") or path.stem,artist=(tags.get("artist") or group[-1]).replace(";",", "),album=tags.get("album") or group[0],length=float(f.get("duration",0)),date=st.st_birthtime,cover=str(cover) if cover.exists() else "",stamp=stamp)
+        row=dict(name=str(path.relative_to(base)) if root==base else str(path),title=tags.get("title") or path.stem,artist=(tags.get("artist") or group[-1]).replace(";",", "),album=tags.get("album") or group[0],length=float(f.get("duration",0)),date=st.st_birthtime,cover=str(cover) if cover.exists() else "",stamp=stamp)
         meta.write_text(json.dumps(row))
     print(json.dumps(row))
  except Exception:continue

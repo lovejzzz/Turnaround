@@ -4,7 +4,7 @@ struct Entry:Decodable,Identifiable{
  let name:String,title:String,artist:String,album:String,cover:String,stamp:String
  let date:Double,length:Double
  var id:String{name}
- var src:URL{folder.appendingPathComponent(name)}
+ var src:URL{Places.file(name)}
  func matches(_ words:[Substring])->Bool{
  let text=title+"\n"+artist+"\n"+album+"\n"+name
  return words.allSatisfy{text.range(of:$0,options:[.caseInsensitive,.diacriticInsensitive,.widthInsensitive]) != nil}
@@ -42,7 +42,7 @@ class Library:ObservableObject{
  looking=true;let tag=UUID();task=tag
  DispatchQueue.global(qos:.utility).async{
  let proc=Process(),pipe=Pipe()
- proc.executableURL=runtime;proc.arguments=["-I",Bundle.main.path(forResource:"library",ofType:"py")!]
+ proc.executableURL=runtime;proc.arguments=["-I",Bundle.main.path(forResource:"library",ofType:"py")!,"--list"]+Places.others.map(\.path)
  proc.standardOutput=pipe
  do{try proc.run()}catch{DispatchQueue.main.async{self.looking=false};return}
  let data=pipe.fileHandleForReading.readDataToEndOfFile()
@@ -83,7 +83,7 @@ extension Library{
  let file=entry.src,album=file.deletingLastPathComponent()
  if fm.fileExists(atPath:file.path){
  let others=(try? fm.contentsOfDirectory(atPath:album.path))?.filter{$0 != ".DS_Store" && $0 != file.lastPathComponent}
- let alone=others?.isEmpty==true && album.deletingLastPathComponent().path==folder.path
+ let alone=others?.isEmpty==true && Places.isRoot(album.deletingLastPathComponent())
  let part=Edit.of(file)
  try fm.trashItem(at:alone && !keepFolder ? album:file,resultingItemURL:nil)
  Edit.forget(file,part)

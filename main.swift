@@ -6,7 +6,7 @@ let fm = FileManager.default
 /// Up to 1.55 the app and its library folder were called Spotider. The folder is renamed once, before anything looks into it,
 /// and what the app keeps about each song follows. When both folders are there, or it cannot be moved, nothing is touched.
 /// library.py picks the folder by the same rule.
-let folder:URL={
+let homeFolder:URL={
  let home=fm.homeDirectoryForCurrentUser,new=home.appendingPathComponent("Turnaround Library",isDirectory:true),old=home.appendingPathComponent("Spotider",isDirectory:true)
  func there(_ url:URL)->Bool{var dir:ObjCBool=false;return fm.fileExists(atPath:url.path,isDirectory:&dir) && dir.boolValue}
  if there(old){
@@ -96,6 +96,7 @@ class Job: ObservableObject {
  @Published var link=""{didSet{if !link.isEmpty && local != nil{local=nil;added=nil}}}
  let player=Player()
  @Published var videoURL:URL?
+ var landed:URL? // the file of the last download
  @Published var saved:URL? // downloaded, but not loaded because something is being practised
  @Published var typeLink=0 // asks for the keyboard in the link field
  @Published var finishedLink=""
@@ -118,7 +119,7 @@ class Job: ObservableObject {
  if !running{
  link="";finishedLink="";videoURL=nil;saved=nil;ready=false;status="";detail="";error=false
  local=source
- added=source.deletingLastPathComponent().deletingLastPathComponent().path==folder.resolvingSymlinksInPath().path && !Library.isOut(source) ? source:nil
+ added=Places.holds(source) && !Library.isOut(source) ? source:nil
  }
  player.loadFile(source)
  objectWillChange.send()
@@ -153,7 +154,7 @@ class Job: ObservableObject {
  DispatchQueue.global(qos:.userInitiated).async{
  let process=Process(),out=Pipe()
  process.executableURL=runtime
- process.arguments=["-I",Bundle.main.path(forResource:"library",ofType:"py")!,"--import",source.path]
+ process.arguments=["-I",Bundle.main.path(forResource:"library",ofType:"py")!,"--import",source.path,folder.path]
  process.standardOutput=out
  let result:URL?={
  do{
@@ -187,6 +188,12 @@ class Job: ObservableObject {
  control=input;running=true;Update.refreshNowAndThen()
  return (proc,out)
  }
+ /// The song that came in, or the folder when there were many.
+ func reveal(){
+ if !whole,let landed,fm.fileExists(atPath:landed.path){NSWorkspace.shared.activateFileViewerSelecting([landed])}else{Places.show()}
+ }
+ /// What was told about the last download has been read.
+ func dismiss(){finishedLink="";videoURL=nil;saved=nil;ready=false;status="";detail="";error=false}
  /// All is well: the link leaves the field.
  func sendOff(){
  let previous=link
@@ -212,7 +219,7 @@ class Job: ObservableObject {
  let chunk=String(decoding:data,as:UTF8.self)
  log=String((log+chunk).suffix(16000))
  let lines=(rest+chunk).components(separatedBy:"\n");rest=lines.last!
- for line in lines.dropLast() where line.hasPrefix("@local "){Library.takeBack(folder.appendingPathComponent(String(line.dropFirst(7))))}
+ for line in lines.dropLast() where line.hasPrefix("@local "){Library.takeBack(Places.file(String(line.dropFirst(7))))}
  n+=chunk.components(separatedBy:"Downloaded \"").count-1
  let phase=log.components(separatedBy:"\n").dropLast().last(where:{$0.hasPrefix("@stage ")}).map{String($0.dropFirst(7))}
  let message=n>0 && phase.flatMap(TapeProgress.percentage)==nil ? "Downloaded \(n) so far, processing…" : phase ?? "Reading track info…"
@@ -223,12 +230,13 @@ class Job: ObservableObject {
  DispatchQueue.main.async {
  let code=proc.terminationStatus
  self.running=false;self.control=nil
- if self.cancelling {self.status="Canceled";self.cancelling=false;return}
- self.ready=[0,2,3].contains(code)
+ if self.cancelling {self.status="";self.cancelling=false;return}
+ self.ready=[0,2,3].contains(code);self.landed=nil
  if self.ready,let name=report.components(separatedBy:"@local ").dropFirst().last?.components(separatedBy:"\n").first {
- if format=="video"{self.videoURL=folder.appendingPathComponent(name)}
+ self.landed=Places.file(name)
+ if format=="video"{self.videoURL=Places.file(name)}
  if self.player.idle{self.player.load(name)}
- else{self.saved=folder.appendingPathComponent(name).standardizedFileURL.resolvingSymlinksInPath()}
+ else{self.saved=Places.file(name).standardizedFileURL.resolvingSymlinksInPath()}
  }
  self.error=code != 0 && code != 3
  self.status=[0:"Download complete",2:"Some songs couldn’t be downloaded",3:"Already in your library, skipped"][Int(code)] ?? "Download failed. Check the link or your connection."
@@ -396,6 +404,7 @@ struct CompletionFade:ViewModifier{
 }
 struct TapeProgress:View{
  let status:String
+ var caption="",size:CGFloat=14,lead:CGFloat=42
  @AppStorage("caseHardware") private var skin=3
  static func percentage(_ message:String)->Double?{
  guard message.hasPrefix("Downloading "),message.hasSuffix("%"),let value=Double(message.dropFirst("Downloading ".count).dropLast()),value.isFinite else{return nil}
@@ -403,31 +412,36 @@ struct TapeProgress:View{
  }
  /// Width of the message in front of the wave, which stays dim that far.
  private var room:CGFloat{
- let text=status.hasPrefix("WAIT ") ? "Waiting for the source · about 000 s":status
- return 16+(text as NSString).size(withAttributes:[.font:NSFont.systemFont(ofSize:12,weight:.semibold)]).width
+ let text=status.hasPrefix("WAIT ") ? "Waiting for the source · about 000 s":caption
+ return lead+4+(text as NSString).size(withAttributes:[.font:NSFont.systemFont(ofSize:size,weight:.medium)]).width
  }
+ @State private var began=Date.now // the light comes in from the left each time there is nothing to measure
+ @State private var reached=0.0 // while it waits for the next part the tape stays where it is
  var body:some View{
  let pct=Self.percentage(status)
  let finishing=["Converting","Adding","Merging","Finishing","Downloaded"].contains{status.hasPrefix($0)}
- TimelineView(.animation(minimumInterval:1.0/24,paused:pct != nil)){time in
- let scan=time.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy:2.6)/2.6
- TapeWave(fill:(pct ?? (finishing ? 100:0))/100,scan:pct==nil ? scan:nil,quiet:pct==nil && !finishing ? room:0,glow:CaseStyle(skin).glow)
- .animation(.easeOut(duration:0.45),value:pct)
+ TimelineView(.animation(minimumInterval:1.0/30,paused:pct != nil)){time in
+ let scan=max(0,time.date.timeIntervalSince(began)).truncatingRemainder(dividingBy:2.6)/2.6
+ TapeWave(fill:(pct ?? (finishing ? 100:reached))/100,scan:scan,lit:pct==nil ? 1:0,quiet:caption.isEmpty ? 0:room,tail:caption.isEmpty ? 0:pct==nil ? 4:66,glow:CaseStyle(skin).glow)
+ .animation(.linear(duration:0.5),value:pct).animation(.easeOut(duration:0.3),value:finishing) // reports come about twice a second: one glide runs into the next
  }
+ .onChange(of:pct){old,new in if let new{reached=new}else if old != nil{began = .now}}
  }
 }
 /// A tape that fills from the left. While there is nothing to measure a light runs along it.
 struct TapeWave:View,Animatable{
  var fill:Double
- let scan:Double?
+ var scan:Double?
+ var lit=1.0 // how strong the light is
  let quiet:CGFloat
+ var tail:CGFloat=0 // the same at the other end
  let glow:Color
- var animatableData:Double{get{fill}set{fill=newValue}}
+ var animatableData:AnimatablePair<Double,Double>{get{.init(fill,lit)}set{fill=newValue.first;lit=newValue.second}}
  var body:some View{
  Canvas{ctx,size in
  let end=size.width*fill
  if end>0{
- ctx.fill(Path(CGRect(x:0,y:0,width:end,height:size.height)),with:.linearGradient(Gradient(colors:[glow.opacity(0.34),glow.opacity(0.58)]),startPoint:.zero,endPoint:CGPoint(x:end,y:0)))
+ ctx.fill(Path(CGRect(x:0,y:0,width:end,height:size.height)),with:.linearGradient(Gradient(colors:[glow.opacity(0.2),glow.opacity(0.4)]),startPoint:.zero,endPoint:CGPoint(x:end,y:0)))
  ctx.fill(Path(CGRect(x:0,y:0,width:end,height:size.height*0.45)),with:.color(.white.opacity(0.07)))
  if fill<1{
  ctx.fill(Path(CGRect(x:max(0,end-16),y:0,width:min(16,end),height:size.height)),with:.linearGradient(Gradient(colors:[glow.opacity(0),glow.opacity(0.5)]),startPoint:CGPoint(x:end-16,y:0),endPoint:CGPoint(x:end,y:0)))
@@ -438,10 +452,10 @@ struct TapeWave:View,Animatable{
  guard count>0 else{return}
  for j in 0..<count{
  let b=Double(j),x=b/Double(count)
- let ht=2+abs(sin(b*0.073)+cos(b*0.2))*abs(sin(b*3.75))*8
+ let ht=2+min(1.8,size.height/24)*abs(sin(b*0.073)+cos(b*0.2))*abs(sin(b*3.75))*8
  var light=0.0
- if let scan{light=max(0,1-abs(x-(scan*1.4-0.2))*5)}
- let clear=min(1,max(fill>0 ? 0.35:0.17,(b*2-quiet)/80)) // dim behind the writing
+ if let scan{light=lit*max(0,1-abs(x-(scan*1.4-0.2))*5)}
+ let clear=min(1,max(fill>0 ? 0.35:0.17,(b*2-quiet)/80))*(tail>0 ? min(1,max(0.12,(size.width-tail-b*2)/60)):1) // dim behind the writing
  ctx.fill(Path(CGRect(x:b*2,y:(size.height-ht)/2,width:1.25,height:ht)),with:.color(ivory.opacity((0.13+light*(fill>0 ? 0.4:0.78))*clear)))
  }
  }
@@ -516,12 +530,12 @@ struct ConsoleFrames {
  // Reserve the bezel, deck and one usable library row before sizing the artwork.
  let inset:CGFloat=8, gap:CGFloat=7, playerHeight:CGFloat=198, minimumShelf:CGFloat=112
  let budget=ch-2*inset-2*gap-playerHeight-minimumShelf
- let ideal=(cw-40)/3+162
+ let ideal=(cw-40)/3+128
  let topHeight=max(1,min(budget,ideal))
  let deckY=inset+topHeight+gap
  let libraryY=deckY+playerHeight+gap
  let left=min((w-38)*0.56,max(480,(h-555)*3))
- let panelHeight=min(max(215,h-438),(left-24)/3+172)
+ let panelHeight=min(max(181,h-472),(left-24)/3+138)
  func mix(_ a:CGRect,_ b:CGRect)->CGRect{
  func v(_ x:CGFloat,_ y:CGFloat)->CGFloat{x+(y-x)*progress}
  return CGRect(x:v(a.minX,b.minX),y:v(a.minY,b.minY),width:v(a.width,b.width),height:v(a.height,b.height))
@@ -682,29 +696,56 @@ struct Panel:View {
  var yt:Bool{youtube(job.link) != nil}
  var green:Color{ivory}
  @State private var fileTarget=false
+ /// Something to tell in place of the link: done, or what went wrong. A click brings the link back.
+ private var notice:Bool{!job.running && !job.status.isEmpty}
+ private func dismiss(){job.dismiss();DispatchQueue.main.async{linking=true}}
  func sourceField(_ progress:CGFloat,_ height:CGFloat)->some View{
- HStack(spacing:10){
- Image(systemName:job.local.map{Film.formats.contains($0.pathExtension.lowercased()) ? "film":"music.note"} ?? "link").foregroundStyle(ivory).part("linkicon")
- TextField(done && !job.finishedLink.isEmpty && job.link.isEmpty ? "":(job.local?.lastPathComponent ?? "Paste a link or drop a file"),text:$job.link)
- .textFieldStyle(.plain).focused($linking).onChange(of:job.typeLink){linking=true}
- .onSubmit{if !done && !job.openPath(job.link) && !job.running && (job.canFormat || many != nil){download()}}
- .overlay(alignment:.leading){
- if done && job.link.isEmpty && !job.finishedLink.isEmpty && !reduceMotion{
- Text(job.finishedLink).lineLimit(1).truncationMode(.head).allowsHitTesting(false)
- .modifier(CompletionFade())
+ let told=job.running || notice
+ return HStack(spacing:10){
+ Image(systemName:notice ? (job.error ? "exclamationmark.triangle":done ? "checkmark":"info.circle"):job.running ? "arrow.down":job.local.map{Film.formats.contains($0.pathExtension.lowercased()) ? "film":"music.note"} ?? "link").frame(width:20+4*progress).foregroundStyle(notice && job.error ? .orange:ivory).allowsHitTesting(false).part("linkicon")
+ ZStack(alignment:.leading){
+ TextField(job.local?.lastPathComponent ?? "Paste a link or drop a file",text:$job.link)
+ .textFieldStyle(.plain).focused($linking).onChange(of:job.typeLink){DispatchQueue.main.async{linking=true}}
+ .onSubmit{if !told && !job.openPath(job.link) && (job.canFormat || many != nil){download()}}
+ .disabled(told).opacity(told ? 0:1).accessibilityHidden(told)
+ if job.running{running}
+ else if notice{Text(job.status).lineLimit(1).truncationMode(.tail).foregroundStyle(job.error ? .orange:ivory)}
+ }.allowsHitTesting(!notice).part("linktext")
+ if notice{
+ if done,let fresh=job.saved{Button("Play"){job.dismiss();job.player.loadFile(fresh)}.help("Play the new download. The song you are practicing keeps its speed, loop and marks.").part("fresh")}
+ if done,let url=job.videoURL{Button("Open Video"){NSWorkspace.shared.open(url)}.fixedSize().part("video")}
+ if !job.detail.isEmpty{Button("Details"){show=true}.popover(isPresented:$show){ScrollView{Text(job.detail).font(.system(size:11,design:.monospaced)).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading)}.padding().frame(width:440,height:240)}.part("details")}
+ }else if !job.running && job.link.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty{
+ Button("Paste"){if !job.pasteFile(){job.link=pasted()}}.part("paste")
  }
- }.disabled(job.running).part("linktext")
- if job.link.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && job.finishedLink.isEmpty{
- Button("Paste"){if !job.pasteFile(){job.link=pasted()}}.buttonStyle(.plain).foregroundStyle(green).disabled(job.running).part("paste")
- }
+ if notice && job.ready{ // there is something to show
  Rectangle().fill(ivory.opacity(0.25)).frame(width:1,height:18).part("rule")
- Button{linking=false;job.chooseFile()}label:{
- Image(systemName:"folder").frame(width:30,height:30).contentShape(Rectangle())
- }.buttonStyle(.plain).foregroundStyle(ivory).accessibilityLabel("Open audio or video file").help("Open audio or video file (⌘O)").keyboardShortcut("o",modifiers:.command).part("open")
- }.font(.system(size:14+3*progress,weight:.medium)).padding(.leading,14+4*progress).padding(.trailing,9).frame(height:height).glassPanel()
+ Button(action:job.reveal){Image(systemName:"folder").frame(width:30,height:30).contentShape(Rectangle())}
+ .accessibilityLabel("Show in Finder").help(job.whole ? "Show the downloads in Finder":"Show this song in Finder").part("open")
+ }
+ }.buttonStyle(.plain).foregroundStyle(ivory).font(.system(size:14+3*progress,weight:.medium)).padding(.leading,14+4*progress).padding(.trailing,notice && job.ready ? 9:14+4*progress).frame(height:height)
+ .background{
+ if notice{Button(action:dismiss){Color.clear.contentShape(Rectangle())}.buttonStyle(.plain).help(job.status+" · Click to enter another link").accessibilityLabel("Enter another link")}
+ else if job.running{TapeProgress(status:job.status,caption:progressText,size:14+3*progress,lead:42+4*progress).clipShape(RoundedRectangle(cornerRadius:4)).part("status")}
+ if done && !job.finishedLink.isEmpty && !reduceMotion{TapeProgress(status:"Downloading 100%",caption:job.status,size:14+3*progress,lead:42+4*progress).clipShape(RoundedRectangle(cornerRadius:4)).modifier(CompletionFade()).allowsHitTesting(false)}
+ }.glassPanel()
  .overlay(RoundedRectangle(cornerRadius:4).strokeBorder(CaseStyle(skin).glow,lineWidth:2).opacity(fileTarget ? 1:0).allowsHitTesting(false))
  .onDrop(of:[UTType.fileURL],isTargeted:$fileTarget){items in receiveFile(items,nil)}
  .onPasteCommand(of:[UTType.fileURL]){items in _=receiveFile(items,nil)}
+ }
+ private var progressText:String{TapeProgress.percentage(job.status)==nil ? job.status:!job.step.isEmpty ? job.step:yt ? "Downloading media":"Downloading audio"}
+ /// How far the download is, in the place of the link.
+ private var running:some View{
+ HStack(spacing:10){
+ if job.status.hasPrefix("WAIT "),let end=Double(job.status.dropFirst(5)){
+ TimelineView(.periodic(from:.now,by:1)){ctx in
+ let left=max(0,Int(ceil(end-ctx.date.timeIntervalSince1970)))
+ Text(left>0 ? "Waiting for the source · about \(left) s" : "Receiving audio…").monospacedDigit()
+ }
+ }else{Text(progressText).lineLimit(1).truncationMode(.tail).help(progressText)}
+ Spacer(minLength:0)
+ if let pct=TapeProgress.percentage(job.status){Text(String(format:"%.0f%%",pct.rounded(.down))).monospacedDigit().fixedSize()}
+ }.shadow(color:.black,radius:1)
  }
  func receiveFile(_ providers:[NSItemProvider],_ point:CGPoint?)->Bool{
  guard let first=providers.first else{return false}
@@ -726,8 +767,8 @@ struct Panel:View {
  func top(width:CGFloat,progress:CGFloat,height:CGFloat)->some View {
  let face=width-24
  let inputHeight=44+10*progress
- let controls=152+10*progress
- let compression=min(1,max(0,(controls-height)/(controls-120)))
+ let controls=118+10*progress
+ let compression=min(1,max(0,(controls-height)/(controls-91)))
  let gap=10-5*compression
  let space=max(0,height-controls)
  let visible=max(0,space-gap)
@@ -777,50 +818,11 @@ struct Panel:View {
  }else{
  Button{if job.running{job.stop()}else{download()}} label:{
  HStack{Image(systemName:job.running ? "stop.fill":done ? "checkmark":"arrow.down.to.line");Text(job.running ? "Cancel":done ? "Done":many.map{$0.spotify ? "Choose Songs":"Choose Videos"} ?? "Download").lineLimit(1).minimumScaleFactor(0.75)}
- }.buttonStyle(GraphiteDownload(hovered:downloadHovered,ready:(normal(job.link) != nil || many != nil) && !done && !job.error && !job.cancelling && job.status != "Canceled",running:job.running && !job.cancelling))
+ }.buttonStyle(GraphiteDownload(hovered:downloadHovered,ready:(normal(job.link) != nil || many != nil) && !done && !job.error && !job.cancelling,running:job.running && !job.cancelling))
  .onHover{downloadHovered=$0}
  .disabled(job.cancelling || done || (normal(job.link)==nil && many==nil)).part("download")
  }
  }
- ZStack(alignment:.leading){
- Color.clear
- if (job.status.isEmpty || done) && (job.ready || (job.link.isEmpty && (song ?? job.player.file) != nil)) {
- let fresh=job.ready ? job.saved:nil
- let current=job.ready && job.whole ? folder:(job.added ?? job.videoURL ?? fresh ?? song ?? job.player.file)?.deletingLastPathComponent() ?? folder
- HStack{
- Button{NSWorkspace.shared.open(current)}label:{
- HStack(spacing:8){Image(systemName:"folder").font(.system(size:16));Text((current.path as NSString).abbreviatingWithTildeInPath).font(.system(size:12)).lineLimit(1).multilineTextAlignment(.leading).truncationMode(.middle)}
- }.buttonStyle(.plain).engraved().help(current.path).part("folder")
- Spacer()
- if let fresh{Button("Play"){job.saved=nil;job.player.loadFile(fresh)}.buttonStyle(.plain).engraved().help("Play the new download. The song you are practicing keeps its speed, loop and marks.").part("fresh")}
- if let url=job.videoURL {Button("Open Video"){NSWorkspace.shared.open(url)}.buttonStyle(.plain).engraved().part("video")}
- }
- }
- if !job.status.isEmpty && !done {
- HStack{
- if job.running,let pct=TapeProgress.percentage(job.status){
- Text(!job.step.isEmpty ? job.step:yt ? "Downloading media":"Downloading audio").lineLimit(1)
- Spacer()
- Text(String(format:"%.0f%%",pct.rounded(.down))).monospacedDigit()
- }else{
- if job.status.hasPrefix("WAIT "),let end=Double(job.status.dropFirst(5)){
- TimelineView(.periodic(from:.now,by:1)){ctx in
- let left=max(0,Int(ceil(end-ctx.date.timeIntervalSince1970)))
- Text(left>0 ? "Waiting for the source · about \(left) s" : "Receiving audio…").foregroundStyle(.secondary).monospacedDigit()
- }
- }else{
- Text(job.status).lineLimit(1).help(job.status).foregroundColor(job.error ? .orange:.secondary)}
- Spacer()
- }
- if !job.detail.isEmpty{Button("Details"){show=true}.popover(isPresented:$show){ScrollView{Text(job.detail).font(.system(size:11,design:.monospaced)).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading)}.padding().frame(width:440,height:240)}}
- }.font(.system(size:12,weight:.semibold)).foregroundStyle(ivory).shadow(color:.black,radius:1)
- .padding(.horizontal,8).frame(height:24)
- .background{if job.running{TapeProgress(status:job.status).clipShape(RoundedRectangle(cornerRadius:4))}}.glassPanel().part("status")
- }
- if done && job.link.isEmpty && !job.finishedLink.isEmpty && !reduceMotion{
- TapeProgress(status:"Downloading 100%").frame(height:24).glassPanel().modifier(CompletionFade()).allowsHitTesting(false)
- }
- }.frame(width:face,height:24)
  }.padding(.horizontal,12).padding(.vertical,12-5*compression).frame(width:width)
  }
  @StateObject var library=Library()
@@ -888,6 +890,7 @@ struct Panel:View {
  .onAppear{prepareStudioSurfaces();library.refresh()}
  .onChange(of:job.running){if !job.running{library.refresh()}}
  .onChange(of:job.arrived){library.refresh()}
+ .onReceive(NotificationCenter.default.publisher(for:.newFolder)){_ in library.refresh()}
  .sheet(item:$choosing){from in Chooser(from:from,wide:full,job:job){choosing=nil}.environment(\.caseID,CaseStyle(skin).id)}
  .onReceive(NotificationCenter.default.publisher(for:NSWindow.didEnterFullScreenNotification)){note in
  guard (note.object as? NSWindow)?.title=="Turnaround" else{return}
@@ -1089,11 +1092,16 @@ class Delegate:NSObject,NSApplicationDelegate {
  let menu=NSMenu(), root=menu.addItem(withTitle:"Turnaround",action:nil,keyEquivalent:""), sub=NSMenu()
  root.submenu=sub
  sub.addItem(withTitle:"About Turnaround",action:#selector(about),keyEquivalent:"").target=self
+ sub.addItem(withTitle:"Settings…",action:#selector(settings),keyEquivalent:",").target=self
  sub.addItem(withTitle:"Check for Updates…",action:#selector(update),keyEquivalent:"").target=self;sub.addItem(.separator())
  sub.addItem(withTitle:"Hide Turnaround",action:#selector(NSApplication.hide(_:)),keyEquivalent:"h")
  sub.addItem(withTitle:"Hide Others",action:#selector(NSApplication.hideOtherApplications(_:)),keyEquivalent:"h").keyEquivalentModifierMask=[.command,.option]
  sub.addItem(withTitle:"Show All",action:#selector(NSApplication.unhideAllApplications(_:)),keyEquivalent:"")
  sub.addItem(.separator());sub.addItem(withTitle:"Quit Turnaround",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
+ let file=menu.addItem(withTitle:"File",action:nil,keyEquivalent:""), files=NSMenu(title:"File")
+ file.submenu=files
+ files.addItem(withTitle:"Open…",action:#selector(openFile),keyEquivalent:"o").target=self
+ files.addItem(withTitle:"Show Download Folder",action:#selector(showFolder),keyEquivalent:"").target=self
  let edit=menu.addItem(withTitle:"Edit",action:nil,keyEquivalent:""), edits=NSMenu(title:"Edit")
  edit.submenu=edits
  edits.addItem(withTitle:"Undo",action:#selector(undoStep),keyEquivalent:"z").target=self;edits.addItem(.separator())
@@ -1157,6 +1165,12 @@ class Delegate:NSObject,NSApplicationDelegate {
  remote=Remote(job.player)
  Update.shared.hold={[weak job] in job?.running==true ? "A song is still downloading. Update when it is done.":job?.player.editSaving==true ? "A song is still being written. Update when it is done.":nil}
  DispatchQueue.main.asyncAfter(deadline:.now()+1){(self.window as? ChassisWindow)?.flight?.warm()}
+ DispatchQueue.main.asyncAfter(deadline:.now()+3){[weak self] in
+ Update.shared.look{ // shown once for each version, and not while someone plays; the lamp at the wave stays
+ guard let self,!self.job.player.isPlaying,let wave=(self.window.contentViewController as? ChassisController)?.bar.wave else{return}
+ wave.present(.front)
+ }
+ }
  // asked to quit from outside: do it properly, so that nothing is lost
  signal(SIGTERM){_ in}
  let s=DispatchSource.makeSignalSource(signal:SIGTERM,queue:.main);s.setEventHandler{NSApp.terminate(nil)};s.resume();termination=s
@@ -1166,8 +1180,11 @@ class Delegate:NSObject,NSApplicationDelegate {
  @objc func undoStep(){
  if let text=window.firstResponder as? NSTextView{text.undoManager?.undo()}else{job.player.undoEdit()}
  }
+ @objc func openFile(){window.makeKeyAndOrderFront(nil);if window.attachedSheet==nil{window.makeFirstResponder(nil);job.chooseFile()}}
+ @objc func showFolder(){Places.show()}
  @objc func find(){NotificationCenter.default.post(name:.findSong,object:nil)}
  @objc func about(){window.makeKeyAndOrderFront(nil);(window.contentViewController as? ChassisController)?.bar.wave.show()}
+ @objc func settings(){window.makeKeyAndOrderFront(nil);if let wave=(window.contentViewController as? ChassisController)?.bar.wave{wave.dismiss();wave.present(.setup)}}
  @MainActor @objc func update(){
  window.makeKeyAndOrderFront(nil)
  if let wave=(window.contentViewController as? ChassisController)?.bar.wave,!wave.open{wave.show()}

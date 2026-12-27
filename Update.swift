@@ -37,17 +37,28 @@ import SwiftUI
    async let tools=Self.refreshTools()
    do{
     let found=try await Self.latest(),fresh=await tools
-    if let found,let file=found.assets.first(where:{$0.name.hasPrefix("Turnaround-") && $0.name.hasSuffix(".dmg")}){
-     let v=String(found.tag_name.drop{!$0.isNumber})
-     if Self.newer(v,than:Self.mine){
-      version=v;asset=file
-      notes=(found.body ?? "").split(separator:"\n").filter{$0.hasPrefix("- ") || $0.hasPrefix("* ")}.prefix(6).map{String($0.dropFirst(2))}
-      state = .found(v);return
-     }
-    }
+    if let found,take(found){return}
     state = .current(fresh ? "Up to date. The download tools were renewed.":"Turnaround is up to date")
    }catch{_=await tools;state = .failed("Couldn’t reach GitHub. Check your connection.")}
   }
+ }
+ // MARK: when the app opens
+ nonisolated static let quietly="checkWhenOpening",told="updateTold"
+ /// Asks once, without a word when there is nothing new or no connection. `tell` is called the first time a version is seen.
+ func look(_ tell:@escaping()->Void){
+  guard UserDefaults.standard.object(forKey:Self.quietly) as? Bool ?? true,state == .idle else{return}
+  Task{
+   guard let found=try? await Self.latest(),state == .idle,take(found),case .found(let v)=state else{return} // meanwhile it may have been asked by hand
+   if UserDefaults.standard.string(forKey:Self.told) != v{UserDefaults.standard.set(v,forKey:Self.told);tell()}
+  }
+ }
+ /// True when this is newer than the app.
+ private func take(_ found:Release)->Bool{
+  let v=String(found.tag_name.drop{!$0.isNumber})
+  guard Self.newer(v,than:Self.mine),let file=found.assets.first(where:{$0.name.hasPrefix("Turnaround-") && $0.name.hasSuffix(".dmg")}) else{return false}
+  version=v;asset=file
+  notes=(found.body ?? "").split(separator:"\n").filter{$0.hasPrefix("- ") || $0.hasPrefix("* ")}.prefix(6).map{String($0.dropFirst(2))}
+  state = .found(v);return true
  }
  private nonisolated static func latest() async throws->Release?{
   var ask=URLRequest(url:feed,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:20)

@@ -1,5 +1,11 @@
 import sys,os,subprocess,threading,signal,time,json,re
 from pathlib import Path
+home=Path.home()/'Turnaround Library'
+if not home.is_dir() and (Path.home()/'Spotider').is_dir():home=Path.home()/'Spotider'
+home=home.resolve()
+def named(path):
+    """A song in the standard folder by its place there, one in another folder by its whole path."""
+    return str(path.relative_to(home)) if path.is_relative_to(home) else str(path)
 # one video:   youtube.py <link> <kind>
 # many videos: youtube.py --all <kind> <greatest height, 0 for any> <id> <id> …
 # kind: video, audio (the sound as YouTube has it) or audio.mp3, audio.flac … (turned into that)
@@ -20,7 +26,7 @@ if want and not many: # that very file may be here
     i=re.search(r'(?:v=|youtu\.be/|shorts/|live/|embed/)([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])',link)
     for path in Path.cwd().glob('*/*.'+want) if i else ():
         if path.name.endswith('['+i[1]+'] - audio.'+want) and not path.name.startswith('.') and path.stat().st_size:
-            print('@local '+str(path.relative_to(Path.cwd())),flush=True)
+            print('@local '+named(path.resolve()),flush=True)
             sys.exit(3)
 start='import sys;sys.dont_write_bytecode=True;sys.path.insert(0,sys.argv.pop(1));import fresh;sys.path.pop(0);fresh.use();sys.dont_write_bytecode=False;import yt_dlp;yt_dlp.main()'
 cmd=[sys.executable,'-I','-u','-c',start,str(Path(__file__).resolve().parent),'--ignore-config','--no-playlist','--no-overwrites','--no-simulate','--newline','--no-colors','--concurrent-fragments','4','--progress','--progress-delta','0.5','--print','after_move:@saved %(filepath)j','--output','%(album,title).115B + %(album_artist,artist,channel,uploader|YouTube).100B/'+('.' if want else '')+'%(title).145B [%(id)s] - '+mode+'.%(ext)s','-S',('res:%d'%cap if cap else 'res')+',fps,hdr,vbr,channels,abr,asr','-f',{'m4a':'ba[ext=m4a]/','opus':'ba[acodec=opus]/'}.get(want,'')+'ba/b' if audio else 'bv+ba/b','--embed-metadata']
@@ -55,7 +61,7 @@ def local(line):
         else:path.rename(final)
         path=final
     if path.parent.parent==Path.cwd() and path.is_file() and path.stat().st_size:
-        return '@local '+str(path.relative_to(Path.cwd()))
+        return '@local '+named(path)
 
 def share(done,part,parts):
     return done if parts<2 else done*0.9 if part==0 else 0.9+done*0.1

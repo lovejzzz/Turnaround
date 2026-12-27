@@ -84,7 +84,7 @@ The short way. You need a Mac with Apple silicon (M1 or later) and macOS 14 or l
 2. Open it and drag **Turnaround** to **Applications**.
 3. Open Turnaround. The first time, macOS asks whether you want to open an app from the internet: press **Open**. Apple has checked the disk image and the app for malicious software.
 
-From then on, **Turnaround → Check for Updates…** brings new versions.
+From then on, Turnaround looks for a new version each time it opens, and shows a small lamp at the wave in the title bar when there is one. It asks GitHub for the number of the newest version and sends nothing about you. You can switch this off in **Settings**. **Turnaround → Check for Updates…** looks at once.
 
 The rest of this chapter is for building it yourself.
 
@@ -151,7 +151,7 @@ Your music and practice records are kept.
 
 ## Using it
 
-1. Drop an audio or video file on the window, or paste a link and press **Download**. With **Audio Only** you choose the format: Original keeps the sound exactly as YouTube has it, the others are made from it.
+1. Drop an audio or video file on the window, or paste a link and press **Download**. The link field shows how far the download is; when it is done, click the field to enter the next link. The folder that appears beside it shows the song in Finder. To save downloads somewhere else, click the wave at the top of the window, then **Settings** (or press **⌘,**). If the folder you choose has other things in it, Turnaround makes its own `Turnaround Library` folder inside. Songs you already have stay where they are, and stay in the library. With **Audio Only** you choose the format: Original keeps the sound exactly as YouTube has it, the others are made from it.
 2. Press the space bar to play.
 3. Go to full screen (⌃⌘F). That is where you practice: the speed dial, transpose, loop and the large waveform are there.
 4. Click 25, 50, 75 or 100 on the dial, turn it, or drag its number up and down or left and right, to slow down. Press **L** to loop from where you are. With a loop, the space bar always starts at its beginning, unless you put the playhead somewhere else. The volume number can be dragged in the same way. Click any of the four screws of the speed or the volume panel to choose another panel.
@@ -169,6 +169,7 @@ Your music and practice records are kept.
 | M | Mark this place, also while editing |
 | R | Play again from where you started |
 | + − | Zoom the waveform (then swipe with two fingers to move along) |
+| ⌘O | Open an audio or video file |
 | ⌘F | Search the library |
 | ⌃⌘F | Full screen |
 
@@ -180,7 +181,7 @@ You can also drag the record to scratch. The knob at the top right changes the l
 
 | What | Where |
 | --- | --- |
-| Your music | `~/Turnaround Library` |
+| Your music | `~/Turnaround Library`, or the folder you chose in **Settings** |
 | Download tools | `~/Library/Application Support/Turnaround` |
 | Cover pictures | `~/Library/Caches/local.tianxing.spotdlmac` |
 
@@ -202,7 +203,7 @@ Move Turnaround from Applications to the Trash. To remove the download tools and
 rm -r ~/"Library/Application Support/Turnaround" ~/Library/Caches/local.tianxing.spotdlmac
 ```
 
-Your music stays in `~/Turnaround Library` until you delete it yourself.
+Your music stays in its folder (`~/Turnaround Library`, unless you chose another) until you delete it yourself.
 
 ## Please note
 
