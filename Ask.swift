@@ -1,0 +1,70 @@
+import SwiftUI
+
+/// A question or a message, made of the same material as the window it hangs from.
+struct Ask:Identifiable{
+ struct Answer:Identifiable{
+  enum Kind{case main,plain,grave}
+  let title:String
+  var kind=Kind.plain,help=""
+  var act:()->Void={}
+  var id:String{title}
+ }
+ let id=UUID()
+ let title:String,note:String
+ let answers:[Answer],cancel:Bool
+}
+private struct AskKey:ButtonStyle{
+ var ink:Color
+ @Environment(\.accessibilityReduceMotion) private var reduced
+ func makeBody(configuration:Configuration)->some View{
+  let down=configuration.isPressed
+  return configuration.label.font(.system(size:14,weight:.semibold)).lineLimit(1).foregroundStyle(ink).frame(maxWidth:.infinity).frame(height:38)
+  .glassPanel().overlay(RoundedRectangle(cornerRadius:4).fill(.white.opacity(down ? 0.1:0)).allowsHitTesting(false))
+  .offset(y:down ? 0.8:0).contentShape(Rectangle()).animation(reduced ? nil:.easeOut(duration:0.08),value:down)
+ }
+}
+private struct AskSheet:View{
+ let ask:Ask,close:()->Void
+ @Environment(\.caseID) private var skin
+ @ViewBuilder private func key(_ a:Ask.Answer)->some View{
+  let button=Button{close();a.act()}label:{Text(a.title)}.help(a.help)
+  switch a.kind{
+  case .main:button.buttonStyle(GraphiteDownload(hovered:false,ready:true,running:false)).keyboardShortcut(.defaultAction)
+  case .plain:button.buttonStyle(AskKey(ink:CaseStyle(skin).text))
+  case .grave:button.buttonStyle(AskKey(ink:Color(hex:0xff7a66)))
+  }
+ }
+ private var cancel:some View{Button("Cancel",action:close).buttonStyle(AskKey(ink:CaseStyle(skin).text)).keyboardShortcut(.cancelAction)}
+ var body:some View{
+  VStack(spacing:14){
+   VStack(spacing:5){
+    Text(ask.title).font(.system(size:16,weight:.bold)).lineLimit(3).accessibilityAddTraits(.isHeader)
+    if !ask.note.isEmpty{Text(ask.note).font(.system(size:12,weight:.medium)).lineLimit(8)}
+   }.engraved().multilineTextAlignment(.center).fixedSize(horizontal:false,vertical:true).padding(.horizontal,6).padding(.top,4)
+   if ask.answers.count==1,ask.cancel{HStack(spacing:10){cancel;key(ask.answers[0])}}
+   else{VStack(spacing:9){ForEach(ask.answers){key($0)};if ask.cancel{cancel}}}
+  }
+  .padding(16).frame(width:300).background(Plate(bottom:6)).padding(8).background(Color(hex:0x191715))
+  .environment(\.colorScheme,.dark)
+ }
+}
+private struct Asking:ViewModifier{
+ @Binding var shown:Bool
+ let make:()->Ask
+ @State private var ask:Ask? // as it was when it was asked, also while it goes away
+ @Environment(\.caseID) private var skin
+ func body(content:Content)->some View{
+  content.background{
+   Color.clear.sheet(item:Binding(get:{ask},set:{ask=$0;if $0==nil{shown=false}})){now in
+    AskSheet(ask:now){ask=nil;shown=false}.environment(\.caseID,skin)
+   }
+  }
+  .onChange(of:shown,initial:true){if shown{if ask==nil{ask=make()}}else{ask=nil}}
+ }
+}
+extension View{
+ func ask(_ shown:Binding<Bool>,_ title:String,note:String="",cancel:Bool=true,_ answers:[Ask.Answer])->some View{
+  modifier(Asking(shown:shown){Ask(title:title,note:note,answers:answers,cancel:cancel)})
+ }
+ func tell(_ shown:Binding<Bool>,_ title:String,note:String="")->some View{ask(shown,title,note:note,cancel:false,[.init(title:"OK",kind:.main)])}
+}

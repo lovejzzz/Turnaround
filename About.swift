@@ -3,6 +3,13 @@ import SwiftUI
 struct Release{let version,date:String,notes:[String]}
 /// What each version brought, newest first. build.sh stops when the version it builds is missing here.
 let releases:[Release]=[
+ Release(version:"1.69",date:"Dec 26, 2026",notes:[
+  "Edit a song in full screen: right-click it in the library, cut it at the playhead (S) and take pieces out (Delete). Marks work there too, and everything can be undone.",
+  "What you cut away turns grey and stays where it is. Drag the [ or ] of a piece to change it, or the arrows to move the cut.",
+  "Hold T and drag a piece to move it along the song without changing its length.",
+  "Done asks where the edit goes: in Turnaround only, a new file beside the song, or the file itself. Videos too.",
+  "Marks stand above the waveform now. Click one to write on it. Double-clicking a mark asks before it is deleted.",
+  "Click one of the four screws of a panel to change the speed panel or the volume and transpose panel."]),
  Release(version:"1.68",date:"Dec 26, 2026",notes:[
   "Trim a song: right-click it in the library, drag the two edges and press Done. Trim it in Turnaround only, or trim the file.",
   "Audio Only from YouTube has a choice of format: Original, MP3, FLAC, M4A, Opus, OGG or WAV. Original keeps the sound as YouTube has it.",

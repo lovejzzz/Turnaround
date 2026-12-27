@@ -188,9 +188,20 @@ final class Stage{
   guard let s=small.parts["plot"],let w=wide.parts["plot"],let bs=small.parts["wave"],let bw=wide.parts["wave"] else{return}
   let room=box(bs,bw,in:home,radius:4),own=leaf.isWide ? w:s,half:CGFloat=6.5,flag:CGFloat=13
   func tile(_ of:(CGRect)->CGRect){if let l=cut(leaf,of(own),.plain){l.minificationFilter = .trilinear;put(l,of(s),of(w),in:room)}}
-  if leaf.isWide{ // the captions above and below
-   for (top,h) in [(bw.minY+1,w.minY-bw.minY-1),(w.maxY,bw.maxY-w.maxY-1)] where h>1{
-    if let l=cut(leaf,CGRect(x:w.minX,y:top,width:w.width,height:h),.plain){let y=top<w.minY ? s.minY-h:s.maxY;put(l,CGRect(x:s.minX,y:y,width:s.width,height:h),CGRect(x:w.minX,y:top,width:w.width,height:h),in:room)}
+  if leaf.isWide,bw.maxY-w.maxY-1>1,let l=cut(leaf,CGRect(x:w.minX,y:w.maxY,width:w.width,height:bw.maxY-w.maxY-1),.plain){ // the captions below
+   let h=bw.maxY-w.maxY-1;put(l,CGRect(x:s.minX,y:s.maxY,width:s.width,height:h),CGRect(x:w.minX,y:w.maxY,width:w.width,height:h),in:room)
+  }
+  // above: the tags of the marks only move, what is between them gives
+  let high=own.minY-(leaf.isWide ? bw:bs).minY-1
+  if high>4{
+   let there=(leaf.isWide ? small:wide).parts
+   let tags=scene(leaf.isWide).parts.filter{$0.key.hasPrefix("tag.") && there[$0.key] != nil}.sorted{$0.value.minX<$1.value.minX}
+   func edges(_ r:CGRect,_ parts:[String:CGRect])->[CGFloat]{[r.minX]+tags.flatMap{t in let x=parts[t.key]!.midX,half=t.value.width/2+2;return [x-half,x+half]}+[r.maxX]}
+   let mine=edges(own,scene(leaf.isWide).parts),a=edges(s,small.parts),b=edges(w,wide.parts)
+   for i in Array(stride(from:0,to:mine.count-1,by:2))+Array(stride(from:1,to:mine.count-1,by:2)) where mine[i+1]-mine[i]>0.5{
+    if let l=cut(leaf,CGRect(x:mine[i],y:own.minY-high,width:mine[i+1]-mine[i],height:high),.plain){
+     put(l,CGRect(x:a[i],y:s.minY-high,width:max(0,a[i+1]-a[i]),height:high),CGRect(x:b[i],y:w.minY-high,width:max(0,b[i+1]-b[i]),height:high),in:room)
+    }
    }
   }
   guard let pin=extras.pin,pin>=0,pin<=1 else{tile{$0};return}

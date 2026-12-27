@@ -288,6 +288,7 @@ private struct PanelKey:ButtonStyle{
  }
 }
 struct Hardware:View{
+ static func face(_ kind:Int)->CGImage{faces[kind].cgImage(forProposedRect:nil,context:nil,hints:nil)!}
  @Environment(\.accessibilityReduceMotion) private var reduced
  let kind:Int
  let speed:Int
@@ -310,10 +311,10 @@ struct Hardware:View{
  .scaleEffect(width/500,anchor:.center).frame(width:width,height:width*0.4)
  }
 }
-/// Over a number: a drag up or right makes it larger, down or left smaller. A click does something else.
+/// Over a number: a drag up or right makes it larger, down or left smaller.
 struct NumberDrag:View{
  let value:()->Int,range:ClosedRange<Int>
- let set:(Int)->Void,click:()->Void
+ let set:(Int)->Void
  @State private var held:Int? // the number when it was taken hold of
  @State private var way:Axis? // as the drag began; it keeps to that
  var body:some View{
@@ -323,7 +324,7 @@ struct NumberDrag:View{
  if let way{
  let new=min(range.upperBound,max(range.lowerBound,base+Int(((way == .horizontal ? dx:up)*(NSEvent.modifierFlags.contains(.shift) ? 0.1:0.5)).rounded())))
  if new != value(){set(new)}
- }else if ended{click()}
+ }
  if ended{held=nil;way=nil}
  }
  }
@@ -332,7 +333,6 @@ struct Dial:View{
  @ObservedObject var p:Player
  let wide:Bool
  @AppStorage("titaniumHardware") var kind=3
- @State var show=false
  @State private var drag:DialDrag?
  @State private var glides=false
  @State private var went=false // the last click was on a number
@@ -350,9 +350,9 @@ struct Dial:View{
  Hardware(kind:kind,speed:p.speed,width:width,glides:glides)
  .overlay{
  HStack(spacing:0){
- NumberDrag(value:{p.speed},range:10...200,set:p.rate){show=true}.frame(width:width*0.61,height:width*0.4).help("Drag up or down, or left and right, to change the speed · Hold ⇧ for fine control · Click to choose a speed panel")
- .accessibilityElement().accessibilityLabel("Speed").accessibilityValue(String(p.speed)+"%").accessibilityAddTraits(.isButton).accessibilityHint("Opens the speed panels")
- .accessibilityAction{show=true}.accessibilityAdjustableAction{p.nudge($0 == .increment,fine:false)}
+ NumberDrag(value:{p.speed},range:10...200,set:p.rate).frame(width:width*0.61,height:width*0.4).help("Drag up or down, or left and right, to change the speed · Hold ⇧ for fine control")
+ .accessibilityElement().accessibilityLabel("Speed").accessibilityValue(String(p.speed)+"%")
+ .accessibilityAdjustableAction{p.nudge($0 == .increment,fine:false)}
  PointerSurface(hand:{Shaft.stop(at:place($0),p.speed) != nil}){origin,pos,ended,clicks in
  if clicks>=2{if ended,!went{turn(100)};return} // a second click on a number changes nothing
  let shaft=Shaft.all[kind],scale=width/500,o=place(origin),q=place(pos),r=shaft.radius*scale
@@ -374,27 +374,27 @@ struct Dial:View{
  }
  }
  .shadow(color:.black.opacity(0.6),radius:4,y:3)
- .popover(isPresented:$show){PanelPicker(p:p,mixerTab:false)}
+ .screws(mixer:false,kind){PanelPicker(p:p,mixerTab:false,room:$0)}
  }
 }
 struct FaderBank:View{
  @ObservedObject var p:Player
  @AppStorage("mixerHardware") private var mixer=3
- @State private var show=false
  var body:some View{
  MixerFace(p:p,kind:mixer)
  .overlay(alignment:.leading){
- NumberDrag(value:{p.volume},range:0...100,set:p.setVolume){show=true}.frame(width:82,height:94)
- .help("Drag up or down, or left and right, to change the volume · Hold ⇧ for fine control · Click to choose a volume and transpose panel")
- .accessibilityElement().accessibilityLabel("Choose a volume and transpose panel · "+names[mixer]).accessibilityAddTraits(.isButton).accessibilityAction{show=true}
+ NumberDrag(value:{p.volume},range:0...100,set:p.setVolume).frame(width:82,height:94)
+ .help("Drag up or down, or left and right, to change the volume · Hold ⇧ for fine control")
+ .accessibilityHidden(true) // the fader beside it says it
  }
- .popover(isPresented:$show){PanelPicker(p:p,mixerTab:true)}
+ .screws(mixer:true,mixer){PanelPicker(p:p,mixerTab:true,room:$0)}
  }
 }
 private struct PanelPicker:View{
  @AppStorage("caseHardware") private var skin=3
  let p:Player
  @State var mixerTab:Bool
+ let room:CGFloat // the height there is for it on the screen
  @AppStorage("mixerHardware") var mixer=3
  @AppStorage("titaniumHardware") var dial=3
  var current:Int{mixerTab ? mixer:dial}
@@ -428,7 +428,7 @@ private struct PanelPicker:View{
  }.buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected:[])
  }
  }.padding(.vertical,4)
- }.frame(height:390)
+ }.frame(height:min(390,max(150,room-110)))
  }.frame(width:560).padding(16).background(CaseStyle(skin).shade).environment(\.colorScheme,.dark)
  }
 }
@@ -449,6 +449,7 @@ enum Stock{
  }
  /// Repeats without a visible joint in both directions.
  static func sheet(_ id:Int)->Image{Image(decorative:picture("Sheet"+String(id)),scale:scale)}
+ static func panel(_ id:Int)->CGImage{picture("Plate"+String(id))}
  /// The volume and transpose panel, with the screws and the edge of the speed panel.
  static func plate(_ id:Int)->Image{Image(decorative:picture("Plate"+String(id)),scale:scale)}
  /// What the years did to a whole case panel: worn edges, faded places, old wax. It is soft, so it may be pulled to any
@@ -664,7 +665,7 @@ struct MiniGain:View{
  .accessibilityElement(children:.ignore).accessibilityLabel("Volume").accessibilityValue("\(p.volume)%")
  .accessibilityAdjustableAction{direction in p.setVolume(p.volume+(direction == .increment ? 5:-5))}
  Text("\(p.volume)").font(.system(size:10,weight:.semibold,design:.monospaced)).foregroundStyle(CaseStyle(skin).text.opacity(0.85)).fixedSize().frame(width:26,height:13)
- .overlay(NumberDrag(value:{p.volume},range:0...100,set:{p.setVolume($0)},click:{})).help("Drag to change the volume").accessibilityHidden(true)
+ .overlay(NumberDrag(value:{p.volume},range:0...100,set:{p.setVolume($0)})).help("Drag to change the volume").accessibilityHidden(true)
  }.environment(\.finishID,mixer)
  }
 }

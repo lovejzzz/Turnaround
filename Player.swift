@@ -15,11 +15,17 @@ private final class Wanted:@unchecked Sendable{
 }
 class Player: ObservableObject {
  @Published var marks=[TapeMark]()
- @Published var trimming:ClosedRange<Double>? // the whole file is on, with the edges of the trim
- @Published var trimAsking=false
- @Published var trimSaving=false
- @Published var trimProblem=""
- private var cut=0.0 // where in the file the song begins
+ @Published var edit:Cuts?{didSet{if edit==nil{editPast=[];editPick=nil;slashed=nil;slipping=false;editMarks=[]}}} // the whole file is on, with the pieces of the song
+ @Published var editPast=[EditStep]() // what Undo goes back to
+ @Published var editPick:Int?
+ @Published var slipping=false // T is held
+ @Published var slashed:Slash? // the cut that was made last
+ @Published var editMarks=[TapeMark]() // all marks, at their places in the file
+ var editWhole=0.0
+ @Published var editAsking=false
+ @Published var editSaving=false
+ @Published var editProblem=""
+ private var cuts:Cuts? // the pieces of the file that make up what is loaded
  @Published var file:URL?
  @Published var image:NSImage?
  @Published var problem=""
@@ -83,7 +89,7 @@ class Player: ObservableObject {
  @Published var offset=0.0
  func scale(_ factor:Double,_ fraction:Double){
  guard duration>0 else{return}
- let pin=at/duration
+ let pin=self.pin
  let relative=(pin-offset)*zoom
  let anchor=(0...1).contains(relative) ? relative:fraction
  let focus=offset+anchor/zoom
@@ -151,7 +157,7 @@ class Player: ObservableObject {
  private var kept=[Double]()
  /// Writes down where practice stands, if anything changed. Called every few seconds, so that a crash costs next to nothing.
  func remember(){
- guard let file,duration>0,!holding,trimming==nil else{return}
+ guard let file,duration>0,!holding,edit==nil else{return}
  let from:Double=region?.lowerBound ?? -1,to:Double=region?.upperBound ?? -1,key=Double(sourceKey ?? -1)
  let now:[Double]=[at,Double(speed),from,to,zoom,offset,Double(semitones),key,Double(volume)]
  guard now != kept else{return}
@@ -189,12 +195,12 @@ class Player: ObservableObject {
  /// The song is gone, so nothing is loaded any more. What was practised stays on record, in case it comes back.
  func unload(){
  dispose();ticket=UUID();trackChanged.send(ticket)
- file=nil;trimming=nil;trimAsking=false;cut=0;kept=[];image=nil;artworkTicket=nil;hasFilm=false;problem="";marks=[];replaceTrace([])
+ file=nil;edit=nil;editAsking=false;cuts=nil;kept=[];image=nil;artworkTicket=nil;hasFilm=false;problem="";marks=[];replaceTrace([])
  used=false;placed=false;roaming=false;replayPoint=0;duration=0;at=0;region=nil;sourceKey=nil;transpose(0);rate(100);zoom=1;offset=0
  }
  func zoomAtPin(_ factor:Double){
  guard duration>0 else{return}
- let pin=at/duration
+ let pin=self.pin
  let relative=(pin-offset)*zoom
  let fraction=(0...1).contains(relative) ? relative:0.5
  roaming=false
@@ -232,7 +238,7 @@ class Player: ObservableObject {
  region=r;seek(inside && at>=r.upperBound ? r.lowerBound:at);placed=byHand
  }
  func toggleLoop(){
- guard studio,duration>0,trimming==nil else{return}
+ guard studio,duration>0,edit==nil else{return}
  if region != nil{clearLoop();return}
  if isPlaying{tick()}
  let start=at
@@ -247,9 +253,9 @@ class Player: ObservableObject {
  offset=max(0,min(1-1/zoom,start/duration-0.06/zoom))
  }
  }
- /// Brings a moment into the picture if it is outside.
- private func show(_ t:Double){
- if duration>0 && (t/duration<offset || t/duration>offset+1/zoom){offset=max(0,min(1-1/zoom,t/duration-0.5/zoom))}
+ /// Brings the pin into the picture if it is outside.
+ private func show(){
+ if duration>0 && (pin<offset || pin>offset+1/zoom){offset=max(0,min(1-1/zoom,pin-0.5/zoom))}
  }
  /// The waveform was pushed away from the pin by hand, so it does not run after the pin until that is back in the picture.
  private var roaming=false
@@ -257,12 +263,19 @@ class Player: ObservableObject {
  func pan(_ part:Double){
  guard duration>0,zoom>1 else{return}
  offset=max(0,min(1-1/zoom,offset+part/zoom))
- roaming=at/duration<offset || at/duration>offset+1/zoom
+ roaming=pin<offset || pin>offset+1/zoom
+ }
+ /// Plays a stretch and leaves the pin at a place in it.
+ private var trial:(end:Double,rest:Double)?
+ func listen(_ from:Double,_ to:Double,then rest:Double){
+ seek(from);if !isPlaying{begin()}
+ if isPlaying{trial=(to,rest)}else{at=rest}
  }
  func seek(_ t:Double){
+ trial=nil
  let resume=isPlaying;halt()
  at=max(0,min(t,duration));placed=true;roaming=false
- show(at)
+ show()
  if resume{begin()}else{readyFine()}
  }
  func loop(_ a:Double,_ b:Double){
@@ -285,10 +298,11 @@ class Player: ObservableObject {
  return at>=duration-0.00005 ? 0:at
  }
  func toggle(){
+ trial=nil
  if isPlaying{tick();halt();readyFine();part()}
  else{
  replayPoint=startPoint;roaming=false
- if at != replayPoint{at=replayPoint;show(at)}
+ if at != replayPoint{at=replayPoint;show()}
  begin()
  }
  }
@@ -349,11 +363,11 @@ class Player: ObservableObject {
  discAngle+=delta*180/Double.pi
  let seconds=delta*1.8/(2*Double.pi)
  at=min(duration,max(0,at+seconds));placed=true;roaming=false
- if zoom>1 && (at/duration<offset || at/duration>offset+1/zoom){offset=max(0,min(1-1/zoom,at/duration-0.5/zoom))}
+ if zoom>1{show()}
  let now=ProcessInfo.processInfo.systemUptime
  let elapsed=max(0.003,now-turnTime);turnTime=now
  if !ended,abs(seconds)>0.0001,now-grainTime>=0.043,engine.isRunning,let reader=scratchReader,
- let buffer=Self.grain(reader,at:at,velocity:seconds/elapsed){
+ let buffer=Self.grain(reader,at:edit?.source(at) ?? at,velocity:seconds/elapsed){
  grainTime=now;node.scheduleBuffer(buffer,at:nil,options:.interrupts)
  if !node.isPlaying{node.play()}
  }
@@ -370,7 +384,7 @@ class Player: ObservableObject {
  // what is, and may be called at any time.
  static let fineTop=40
  @Published private(set) var fineLive=false
- var fineSuits:Bool{studio && speed<=Player.fineTop && song != nil}
+ var fineSuits:Bool{edit==nil && studio && speed<=Player.fineTop && song != nil}
  private func fits(_ k:SlowStream.Key)->Bool{k.rate==Double(speed)/100 && k.steps==semitones}
  private var song:Song?
  private let voices=[SlowVoice(),SlowVoice()]
@@ -426,6 +440,22 @@ class Player: ObservableObject {
  let end=active?.upperBound ?? duration
  anchor=start
  let id=generation,hz=f.processingFormat.sampleRate
+ if let edit{ // straight from the file, piece by piece
+ let steps=edit.steps(f,from:AVAudioFramePosition((start*hz).rounded()))
+ for (i,step) in steps.enumerated(){
+ let done:AVAudioPlayerNodeCompletionHandler?=i<steps.count-1 ? nil:{[weak self] _ in DispatchQueue.main.async{
+ guard let self,id==self.generation else{return}
+ let rest=self.trial?.rest;self.trial=nil;self.halt();self.at=rest ?? 0;self.placed=false;self.part()
+ }}
+ switch step{
+ case .part(let from,let count):node.scheduleSegment(f,startingFrame:from,frameCount:count,at:nil,completionCallbackType:.dataPlayedBack,completionHandler:done)
+ case .mix(let b):node.scheduleBuffer(b,at:nil,options:[],completionCallbackType:.dataPlayedBack,completionHandler:done)
+ }
+ }
+ fader.outputVolume=soft ? 0:1;if soft{fadeNode(in:true)}
+ node.play();onNode=true
+ return
+ }
  func enqueue(_ start:Double){
  guard id==generation else{return}
  let first=AVAudioFramePosition(start*hz)
@@ -463,13 +493,14 @@ class Player: ObservableObject {
  if let r=activeLoop,from<r.upperBound,t>=r.upperBound{return r.lowerBound+(t-r.lowerBound).truncatingRemainder(dividingBy:r.upperBound-r.lowerBound)}
  return max(0,min(duration,t))
  }
- private func filmed(_ s:Double)->Double{later(s)+cut}
+ private func filmed(_ s:Double)->Double{inFile(later(s))}
+ private func inFile(_ t:Double)->Double{(edit ?? cuts)?.source(t) ?? t}
  private var sounding:Bool{isPlaying && !holding && scratchPhase==nil && (live != nil || onNode)}
  /// Called whenever the pin moves or playing begins or ends.
  private func follow(){
  guard let film else{return}
  if sounding{film.run(Double(pitch.rate)){[weak self] in self?.filmed($0) ?? 0}}
- else if !isPlaying || holding || scratchPhase != nil{film.rest(at+cut,loose:holding || scratchPhase != nil)}
+ else if !isPlaying || holding || scratchPhase != nil{film.rest(inFile(at),loose:holding || scratchPhase != nil)}
  }
  private func project(_ new:Film){
  film=new
@@ -556,7 +587,6 @@ class Player: ObservableObject {
  var unseen=false
  func tick(){
  guard isPlaying else{return}
- let before=at
  if onNode{guard let t=nodeTime() else{return};if !holding && !unseen{at=t}}
  else if let s=live?.stream{
  let pos=min(duration,s.position)
@@ -568,13 +598,13 @@ class Player: ObservableObject {
  live?.close();live=nil;fineLive=false;startNode(pos,soft:true)
  }
  }
- if let t=trimming,!holding,before<t.upperBound,at>=t.upperBound{halt();at=t.lowerBound;return} // this is where it will end
+ if let t=trial,!holding,at>=t.end{trial=nil;halt();at=t.rest;show();return}
  if unseen{follow()}else{advanceMotion()}
  handOver();route()
  if placed,!holding,let r=activeLoop,at>=r.lowerBound,at<r.upperBound{placed=false}
- let hidden=zoom>1 && duration>0 && (at/duration<offset || at/duration>offset+1/zoom)
+ let hidden=zoom>1 && duration>0 && (pin<offset || pin>offset+1/zoom)
  if !hidden{roaming=false}
- if hidden && !holding && !roaming{offset=min(1-1/zoom,max(0,at/duration-0.1/zoom))}
+ if hidden && !holding && !roaming{offset=min(1-1/zoom,max(0,pin-0.1/zoom))}
  }
  private final class Trace {
  let samples:[Float]
@@ -584,10 +614,10 @@ class Player: ObservableObject {
  let c=NSCache<NSString,Trace>();c.totalCostLimit=32*1024*1024;c.countLimit=128;return c
  }()
  private static let prep=DispatchQueue(label:"Turnaround.waveform",qos:.utility)
- private static func traceID(_ url:URL,_ part:ClosedRange<Double>?=nil)->NSString{
+ private static func traceID(_ url:URL,_ cuts:Cuts?=nil)->NSString{
  let info=try? url.resourceValues(forKeys:[.fileSizeKey,.contentModificationDateKey])
  let size=info?.fileSize ?? 0,date=info?.contentModificationDate?.timeIntervalSince1970 ?? 0
- return "\(url.path)#\(size)#\(date)#\(part.map{"\($0)"} ?? "")" as NSString
+ return "\(url.path)#\(size)#\(date)#\(cuts.map{$0.pieces.map{"\($0.from)-\($0.to)"}.joined(separator:",")} ?? "")" as NSString
  }
  static func warm(_ urls:[URL]){
  prep.async{
@@ -669,9 +699,10 @@ class Player: ObservableObject {
  if autoplay && !isPlaying{if fromStart{replayPoint=0;replay()}else{toggle()}}
  return
  }
- let part=whole ? nil:Trim.of(url)
- dispose();trimming=nil;trimAsking=false;cut=0;used=false;placed=false;roaming=false;replayPoint=0;zoom=1;offset=0;duration=0;at=0;region=nil;sourceKey=nil;transpose(0)
- let key=Player.traceID(url,part)
+ if !again{leaveEdit()} // before the pieces are looked up: it may be the same song
+ let kept=whole ? nil:Edit.of(url)
+ dispose();edit=nil;editAsking=false;cuts=nil;trial=nil;used=false;placed=false;roaming=false;replayPoint=0;zoom=1;offset=0;duration=0;at=0;region=nil;sourceKey=nil;transpose(0)
+ let key=Player.traceID(url,kept)
  let hit=Player.traces.object(forKey:key)
  if let hit{replaceTrace(hit.samples)}
  file=url;if whole{marks=[]}else{readMarks()};problem=""
@@ -714,12 +745,12 @@ class Player: ObservableObject {
  p.arguments=["-nostdin","-v","error","-protocol_whitelist","file,pipe","-i",url.path,"-map","0:a:0","-vn","-ac","2","-c:a","pcm_f32le",src.path]
  do{try p.run();p.waitUntilExit();if p.terminationStatus==0{af=try? AVAudioFile(forReading:src)}}catch{}
  }
- var begins=0.0
- if let part,let entire=af,entire.length>0,let short=Trim.section(entire,part),let opened=try? AVAudioFile(forReading:short){
+ var made:Cuts?
+ if let kept,let entire=af,entire.length>0,let short=kept.render(entire),let opened=try? AVAudioFile(forReading:short){
  if src != url{try? fm.removeItem(at:src)}
- src=short;af=opened;begins=part.lowerBound
+ src=short;af=opened;made=kept
  }
- let input=src,decoded=af,first=begins
+ let input=src,decoded=af,parts=made
  let hz=af?.processingFormat.sampleRate ?? 0,slow=hz==44100 || hz==48000 ? Song(src,.player):nil // the rates it was tuned at
  DispatchQueue.main.async{
  guard token==self.ticket,let f=decoded,f.length>0 else{
@@ -727,15 +758,18 @@ class Player: ObservableObject {
  if token==self.ticket{self.peaks=[];self.outgoing=[];self.handoff=1;self.problem="Can’t play this file"};return
  }
  if input != url{self.temporary=input}
- self.audio=f;self.cut=first;self.duration=Double(f.length)/f.processingFormat.sampleRate
+ self.audio=f;self.cuts=parts;self.duration=Double(f.length)/f.processingFormat.sampleRate
  self.engine.connect(self.node,to:self.pitch,format:f.processingFormat)
  self.engine.connect(self.pitch,to:self.fader,format:f.processingFormat)
  self.engine.connect(self.fader,to:self.engine.mainMixerNode,format:f.processingFormat)
  self.song=slow
  if let stereo=AVAudioFormat(standardFormatWithSampleRate:f.processingFormat.sampleRate,channels:2){for v in self.voices{self.engine.connect(v.node,to:self.engine.mainMixerNode,format:stereo)}}
  if whole{
- let had=Trim.of(url) ?? 0...self.duration,to=min(self.duration,had.upperBound)
- self.rate(100);self.trimming=min(had.lowerBound,to)...to;self.at=self.trimming!.lowerBound
+ let long=self.duration,had=Edit.of(url)
+ var c=had ?? Cuts(pieces:[Piece(from:0,to:long)])
+ c.pieces=c.pieces.map{Piece(from:min($0.from,long),to:min($0.to,long))}.filter{$0.length>=Piece.least}
+ if c.pieces.isEmpty{c.pieces=[Piece(from:0,to:long)]}
+ self.rate(100);self.editWhole=long;self.editMarks=Edit.marks(url,had ?? .all);self.edit=c;self.duration=c.total;self.at=0
  }else{self.recall(fromStart:fromStart)}
  self.replayPoint=self.at
  if autoplay{self.begin()}else{self.readyFine()}
@@ -775,6 +809,10 @@ struct PointerSurface:NSViewRepresentable {
  var cursor:NSCursor?=nil
  /// Where a click does something of its own.
  var hand:((CGPoint)->Bool)?=nil
+ /// The pointer for every place, where there is more than one kind of them.
+ var shapes:((CGPoint)->NSCursor?)?=nil
+ /// When this changes the pointer is looked at again, also if the mouse rests.
+ var turn=0
  let handle:(CGPoint,CGPoint,Bool,Int)->Void
  class Surface:NSView {
  var zones:TrimZones?
@@ -782,15 +820,21 @@ struct PointerSurface:NSViewRepresentable {
  private var area:NSTrackingArea?
  private var shaped=false
  private var grip:NSCursor? // kept while the button is down
+ var turn=0{didSet{if turn != oldValue{DispatchQueue.main.async{[weak self] in self?.again()}}}}
+ private func again(){
+ guard let window,window.isKeyWindow,NSEvent.pressedMouseButtons==0 else{return}
+ let place=window.mouseLocationOutsideOfEventStream
+ if let e=NSEvent.mouseEvent(with:.mouseMoved,location:place,modifierFlags:[],timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:window.windowNumber,context:nil,eventNumber:0,clickCount:0,pressure:0),bounds.contains(convert(place,from:nil)){point(e)}
+ }
  override func updateTrackingAreas(){
  super.updateTrackingAreas()
  if let area{removeTrackingArea(area)}
  let new=NSTrackingArea(rect:.zero,options:[.mouseMoved,.mouseEnteredAndExited,.cursorUpdate,.activeInKeyWindow,.inVisibleRect],owner:self)
  addTrackingArea(new);area=new
  }
- func shape(at p:CGPoint)->NSCursor?{zones?.hit(p) != nil ? .resizeLeftRight:(hand?(p)==true ? .pointingHand:cursor)}
+ func shape(at p:CGPoint)->NSCursor?{if let shapes{return shapes(p)};return zones?.hit(p) != nil ? .resizeLeftRight:(hand?(p)==true ? .pointingHand:cursor)}
  private func point(_ e:NSEvent){
- guard cursor != nil || zones != nil || hand != nil || shaped else{return}
+ guard shapes != nil || cursor != nil || zones != nil || hand != nil || shaped else{return}
  let top=window?.contentView.flatMap{v in v.hitTest(v.superview?.convert(e.locationInWindow,from:nil) ?? e.locationInWindow)}
  if top===self,let c=shape(at:spot(e)){
  c.set();shaped=true
@@ -806,6 +850,7 @@ struct PointerSurface:NSViewRepresentable {
  var gutter:CGFloat=0
  var cursor:NSCursor?
  var hand:((CGPoint)->Bool)?
+ var shapes:((CGPoint)->NSCursor?)?
  private func spot(_ e:NSEvent)->CGPoint{var p=convert(e.locationInWindow,from:nil);p.x-=gutter;return p}
  override func magnify(with event:NSEvent){
  scaling?(max(0.1,1+event.magnification),min(1,max(0,spot(event).x/max(1,bounds.width-2*gutter))))
@@ -829,7 +874,7 @@ struct PointerSurface:NSViewRepresentable {
  override func mouseUp(with e:NSEvent){grip=nil;send?(origin,spot(e),true,clicks)}
  }
  func makeNSView(context:Context)->Surface{let v=Surface();updateNSView(v,context:context);return v}
- func updateNSView(_ v:Surface,context:Context){v.gutter=gutter;v.cursor=cursor;v.hand=hand;v.scaling=scaling;v.panning=panning;v.zones=zones;v.send=handle}
+ func updateNSView(_ v:Surface,context:Context){v.gutter=gutter;v.cursor=cursor;v.hand=hand;v.shapes=shapes;v.turn=turn;v.scaling=scaling;v.panning=panning;v.zones=zones;v.send=handle}
 }
 struct Wave:View,Animatable{
  // Interpolate the two endpoints together so the pin stays at the same screen x.
@@ -860,8 +905,11 @@ struct Wave:View,Animatable{
  static func moment(_ x:Double,_ width:Double,_ begin:Double,_ shown:Double)->Double{
  x<=3 && begin<=shown*0.15 ? 0:begin+max(0,min(shown,x*shown/width))
  }
- private struct Gutters:Shape{let width:CGFloat;func path(in r:CGRect)->Path{Path(r.insetBy(dx:-width,dy:0))}}
+ struct Gutters:Shape{let width:CGFloat;func path(in r:CGRect)->Path{Path(r.insetBy(dx:-width,dy:0))}}
  var body:some View{
+ if p.edit != nil{EditTape(start:start,span:span,expansion:expansion,p:p,ink:ink)}else{tape}
+ }
+ private var tape:some View{
  GeometryReader{box in
  let w=max(1,box.size.width),d=max(0.00001,p.duration)*span,begin=start*p.duration
  let plot=Canvas{ctx,size in
@@ -880,7 +928,7 @@ struct Wave:View,Animatable{
  ctx.fill(minor,with:.color(ink.opacity(0.11*(level-floor(level)))))
  for i in 1..<4{let y=h*Double(i)/4;grid.move(to:CGPoint(x:0,y:y));grid.addLine(to:CGPoint(x:w,y:y))}
  ctx.stroke(grid,with:.color(ink.opacity(0.11)),lineWidth:0.6)
- let r=p.trimming==nil ? draft ?? p.shownRange:nil
+ let r=draft ?? p.shownRange
  if let r=r{
  let a=w*(r.lowerBound-begin)/d,b=w*(r.upperBound-begin)/d
  let selection=Path(CGRect(x:a,y:3,width:b-a,height:h-6))
@@ -921,54 +969,50 @@ struct Wave:View,Animatable{
  var flag=Path();flag.move(to:CGPoint(x:pin-5,y:0));flag.addLine(to:CGPoint(x:pin+5,y:0));flag.addLine(to:CGPoint(x:pin+5,y:7));flag.addLine(to:CGPoint(x:x,y:12));flag.addLine(to:CGPoint(x:pin-5,y:7));flag.closeSubpath()
  ctx.fill(flag,with:.color(.white))
  }.background(Color.black.opacity(0.36)).contentShape(Rectangle())
- let trim=p.trimming.map{draft ?? $0}
- let selectionRange=trim==nil ? draft ?? p.shownRange:nil
- let height=max(1,box.size.height-(38*expansion))
- let zones=(trim ?? selectionRange).map{TrimZones(left:($0.lowerBound-begin)*w/d,right:($0.upperBound-begin)*w/d,width:w)}
+ let selectionRange=draft ?? p.shownRange
+ let top=p.crown(expansion),height=max(1,box.size.height-24*expansion-top)
+ let zones=selectionRange.map{TrimZones(left:($0.lowerBound-begin)*w/d,right:($0.upperBound-begin)*w/d,width:w)}
  let active=edge ?? hoverEdge
  ZStack(alignment:.topLeading){
- plot.frame(width:w,height:height).part("plot").offset(y:14*expansion)
+ plot.frame(width:w,height:height).part("plot").offset(y:top)
  if let r=selectionRange, expansion>0.01 {
  let lo=w*(r.lowerBound-begin)/d,hi=w*(r.upperBound-begin)/d
  let left=max(0,lo),right=min(w,hi)
  if right >= left{
  LoopCaption(p:p,range:r,left:left,right:right,width:w,ink:amber,editing:draft != nil)
- .frame(width:w,height:24).offset(y:height+14*expansion).opacity(expansion)
+ .frame(width:w,height:24).offset(y:height+top).opacity(expansion)
  }
  ForEach(0..<2,id:\.self){side in
  let x=side==0 ? lo:hi
  if x>=0 && x<=w{
  let shift=hi-lo<20 ? (side==0 ? -7.0:7.0):0.0
  Path{t in
- t.move(to:CGPoint(x:x+shift-6,y:2));t.addLine(to:CGPoint(x:x+shift+6,y:2));t.addLine(to:CGPoint(x:x,y:14));t.closeSubpath()
+ t.move(to:CGPoint(x:x+shift-6,y:top-12));t.addLine(to:CGPoint(x:x+shift+6,y:top-12));t.addLine(to:CGPoint(x:x,y:top));t.closeSubpath()
  }.fill(active==side ? .white:amber).allowsHitTesting(false)
  Group{
- Rectangle().fill(amber.opacity(0.26)).frame(width:18,height:max(0,height-6)).offset(x:x-9,y:17).allowsHitTesting(false).opacity(active==side ? 1:0).animation(reduceMotion ? nil:.easeOut(duration:0.14),value:active==side)
- Rectangle().fill(Color.white).frame(width:3,height:max(0,height-6)).offset(x:x-1.5,y:17).allowsHitTesting(false).opacity(active==side ? 1:0).animation(reduceMotion ? nil:.easeOut(duration:0.14),value:active==side)
+ Rectangle().fill(amber.opacity(0.26)).frame(width:18,height:max(0,height-6)).offset(x:x-9,y:top+3).allowsHitTesting(false).opacity(active==side ? 1:0).animation(reduceMotion ? nil:.easeOut(duration:0.14),value:active==side)
+ Rectangle().fill(Color.white).frame(width:3,height:max(0,height-6)).offset(x:x-1.5,y:top+3).allowsHitTesting(false).opacity(active==side ? 1:0).animation(reduceMotion ? nil:.easeOut(duration:0.14),value:active==side)
  }
  }
  }
  }
- if let trim{
- TrimLayer(p:p,range:trim,left:w*(trim.lowerBound-begin)/d,right:w*(trim.upperBound-begin)/d,width:w,top:14*expansion,height:height,active:active,below:expansion>0.5).zIndex(1)
- }
- PointerSurface(zones:p.trimSaving ? nil:zones,scaling:{factor,fraction in p.scale(factor,fraction)},panning:{p.pan($0)},gutter:Self.gutter){origin,pos,ended,_ in
+ PointerSurface(zones:zones,scaling:{factor,fraction in p.scale(factor,fraction)},panning:{p.pan($0)},gutter:Self.gutter){origin,pos,ended,_ in
  guard p.duration>0 else{return}
  if !tracking{
  tracking=true
  edge=zones?.hit(origin)
- scrub = !p.studio || trim != nil || (origin.y<29 && abs(origin.x-w*(p.at-begin)/d)<12)
+ scrub = !p.studio || (origin.y<top+15 && abs(origin.x-w*(p.at-begin)/d)<12)
  }
- if let side=edge,let original=p.trimming ?? p.region,let zones{
+ if let side=edge,let original=p.region,let zones{
  let resized=zones.resized(original,side:side,delta:(pos.x-origin.x)*d/w,duration:p.duration)
  if ended{
- if abs(pos.x-origin.x)>2{if p.trimming != nil{p.moveTrim(resized,side:side)}else{p.resize(resized)}}
+ if abs(pos.x-origin.x)>2{p.resize(resized)}
  else{p.seek(Self.moment(pos.x,w,begin,d))} // only a click
  draft=nil;edge=nil;tracking=false;scrub=false;hoverEdge=nil
  }else{draft=resized}
  return
  }
- if p.studio && origin.y<14{tracking=false;return}
+ if p.studio && origin.y<top{tracking=false;return}
  let a=Self.moment(origin.x,w,begin,d),b=Self.moment(pos.x,w,begin,d)
  if ended{
  if !scrub && abs(pos.x-origin.x)>2 && abs(a-b)>=0.1{p.loop(a,b)}else{p.seek(b)}
@@ -976,26 +1020,27 @@ struct Wave:View,Animatable{
  }else if scrub{p.hold(b)}
  else if abs(pos.x-origin.x)>2{draft=min(a,b)...max(a,b)}
  }
- .frame(width:w+2*Self.gutter,height:height+(14*expansion)).offset(x:-Self.gutter)
+ .frame(width:w+2*Self.gutter,height:height+top)
  .onContinuousHover{phase in
  switch phase{
  case .active(let pt):let x=pt.x-Self.gutter;hoverEdge=zones?.hit(CGPoint(x:x,y:pt.y));hoverX=min(w,max(0,x))
  case .ended:hoverEdge=nil;hoverX=nil
  }
  }
- .help(trim != nil ? "Drag the edges to where the song should begin and end":hoverEdge != nil ? "Drag to move the edge of the loop":p.studio ? "Pinch to zoom · Swipe with two fingers to move along · Click to move the playhead · Drag to select a loop":"Click or drag to move the playhead")
+ .offset(x:-Self.gutter) // after the hovering, or that would be told places 8 points too far left
+ .help(hoverEdge != nil ? "Drag to move the edge of the loop":p.studio ? "Pinch to zoom · Swipe with two fingers to move along · Click to move the playhead · Drag to select a loop":"Click or drag to move the playhead")
  if let hoverX,p.duration>0,!tracking,hoverEdge==nil{
  let ms=Int((1000*min(p.duration,Self.moment(hoverX,w,begin,d))).rounded())
  Group{
- Rectangle().fill(ivory.opacity(0.65)).frame(width:1,height:height).position(x:hoverX,y:height/2+(p.studio ? 14:0))
+ Rectangle().fill(ivory.opacity(0.65)).frame(width:1,height:height).position(x:hoverX,y:top+height/2)
  Text(String(format:"%d:%02d.%03d",ms/60000,(ms/1000)%60,ms%1000))
  .font(.system(size:11,weight:.semibold,design:.monospaced)).foregroundStyle(ivory)
  .padding(.horizontal,7).padding(.vertical,4).background(.black.opacity(0.9),in:RoundedRectangle(cornerRadius:4))
- .position(x:min(w-42,max(42,hoverX)),y:p.studio ? 32:14)
+ .position(x:min(w-42,max(42,hoverX)),y:top+(p.studio ? 18:14))
  }.allowsHitTesting(false)
  }
  if !p.marks.isEmpty && p.duration>0{
- TapeLayer(player:p,width:w,top:14*expansion,bottom:height+(14*expansion),begin:begin,span:d)
+ TapeLayer(player:p,marks:p.marks,width:w,top:top,bottom:height+top,begin:begin,span:d)
  }
  }.frame(width:w,height:box.size.height,alignment:.topLeading).clipShape(Gutters(width:Self.gutter))
 
@@ -1054,7 +1099,7 @@ struct Deck:View {
  Text(artist).contentTransition(.opacity).animation(reduced ? nil:.easeInOut(duration:0.22),value:artist).foregroundStyle(.white.opacity(0.72)).font(.system(size:12)).lineLimit(1).help(artist).part("artist")
  }.frame(maxWidth:.infinity,alignment:.leading)
  if phase<0.3{
- HStack(spacing:12){MiniGain(p:player).part("gain");transportKeys(false)}
+ HStack(spacing:12){transportKeys(false);MiniGain(p:player).part("gain")}
  .fixedSize().opacity(Double(max(0,1-phase*4))).frame(width:CGFloat(138)*(CGFloat(1)-phase/CGFloat(0.3))).clipped()
  }
  }.padding(.horizontal,12).frame(height:86+20*phase).glassPanel().part("display")
@@ -1067,14 +1112,14 @@ struct Deck:View {
  .allowsHitTesting(phase>=0.999)
  }
  }
- Wave(start:player.offset,span:1/player.zoom,expansion:phase,p:player,ink:ivory).frame(minHeight:66,maxHeight:.infinity).padding(.horizontal,Wave.gutter).padding(.vertical,6*(1-phase)).glassPanel().part("wave")
+ Wave(start:player.offset,span:1/player.zoom,expansion:phase,p:player,ink:ivory).frame(minHeight:66,maxHeight:.infinity).padding(.horizontal,Wave.gutter).padding(.top,(player.tagged ? 2:6)*(1-phase)).padding(.bottom,6*(1-phase)).glassPanel().part("wave")
  if wide{
  let opening:CGFloat=min(1,phase*2),lift:CGFloat=opening*10-10
  transport.fixedSize(horizontal:false,vertical:true)
  .frame(height:70*opening).opacity(Double(max(0,phase*2-1)))
  .padding(.top,lift).allowsHitTesting(phase>=0.999)
  }
- }.padding(12).trimQuestions(player)
+ }.padding(12).editQuestions(player)
  }
  func transportKeys(_ wide:Bool)->some View{
  VStack(spacing:5){
@@ -1098,7 +1143,7 @@ struct Deck:View {
  Button{player.addMark()}label:{
  HStack(spacing:7){Image(systemName:"bookmark");Text("MARK").tracking(1.2)}
  .foregroundStyle(ivory).padding(.horizontal,10).frame(height:36).contentShape(Rectangle())
- }.buttonStyle(.plain).help("Mark this place  (B)").accessibilityLabel("Mark this place").disabled(player.duration==0)
+ }.buttonStyle(.plain).help("Mark this place  (B)").accessibilityLabel("Mark this place").disabled(player.duration==0 || player.editSaving).opacity(player.editSaving ? 0.4:1)
  .glassPanel().part("mark").padding(.leading,6)
  Spacer()
  HStack(spacing:0){
@@ -1108,7 +1153,7 @@ struct Deck:View {
  }.buttonStyle(.plain).help(player.region==nil ? "Loop from the playhead  (L)":"Clear the loop  (L)").accessibilityLabel(player.region==nil ? "Loop "+player.secondsText:"Clear the loop").disabled(player.duration==0)
  Rectangle().fill(ivory.opacity(0.22)).frame(width:1,height:19)
  LoopLength(p:player)
- }.glassPanel().part("loop")
+ }.disabled(player.edit != nil).opacity(player.edit==nil ? 1:0.4).glassPanel().part("loop")
  }.font(.system(size:12,weight:.semibold,design:.monospaced)).padding(.horizontal,8)
  transportKeys(true)
  }
@@ -1215,8 +1260,19 @@ struct LoopLength:View{
  }
 }
 
+/// What stands under a loop: a cross that ends it. Under a piece of a song that is being edited: a waste basket.
+struct CaptionKey:View{
+ var symbol="xmark"
+ let ink:Color,label:String
+ let act:()->Void
+ @State private var hover=false
+ var body:some View{
+ Button{act();hover=false}label:{
+ Image(systemName:symbol).font(.system(size:symbol=="xmark" ? 17:14,weight:.bold)).foregroundStyle(hover ? Color.white:ink.opacity(0.72)).frame(width:32,height:28).background(hover ? Color.orange.opacity(0.35):Color.clear,in:Circle()).shadow(color:ink.opacity(hover ? 1:0),radius:4).contentShape(Rectangle())
+ }.buttonStyle(.plain).onHover{hover=$0}.animation(.easeOut(duration:0.12),value:hover).accessibilityLabel(label)
+ }
+}
 struct LoopCaption:View{
- @State var hover=false
  let p:Player
  let range:ClosedRange<Double>
  let left:CGFloat,right:CGFloat,width:CGFloat
@@ -1241,9 +1297,7 @@ struct LoopCaption:View{
  path.move(to:CGPoint(x:a,y:12));path.addLine(to:CGPoint(x:center-14,y:12))
  path.move(to:CGPoint(x:center+14,y:12));path.addLine(to:CGPoint(x:b,y:12))
  }.stroke(ink.opacity(0.75),style:StrokeStyle(lineWidth:1.2,dash:[4,3])).allowsHitTesting(false)
- Button{p.clearLoop();hover=false}label:{
- Image(systemName:"xmark").font(.system(size:17,weight:.bold)).foregroundStyle(hover ? Color.white:ink.opacity(0.72)).frame(width:32,height:28).background(hover ? Color.orange.opacity(0.35):Color.clear,in:Circle()).shadow(color:ink.opacity(hover ? 1:0),radius:4).contentShape(Rectangle())
- }.buttonStyle(.plain).onHover{hover=$0}.animation(.easeOut(duration:0.12),value:hover).accessibilityLabel("Delete the loop").help("Delete the loop").allowsHitTesting(!editing).position(x:center,y:10)
+ CaptionKey(ink:ink,label:"Delete the loop"){p.clearLoop()}.help("Delete the loop").allowsHitTesting(!editing).position(x:center,y:10)
  Button{p.seek(range.lowerBound)}label:{
  Text(time(range.lowerBound)).frame(width:50,height:22,alignment:.trailing).contentShape(Rectangle())
  }.help("Go to the start of the loop").position(x:a-29,y:12).allowsHitTesting(!editing)
@@ -1252,10 +1306,12 @@ struct LoopCaption:View{
  }
 }
 
-struct TapeMark:Identifiable,Codable {
+struct TapeMark:Identifiable,Codable,Equatable {
  let id:UUID
  var time:Double
  let index:Int
+ var name:String?=nil // what was written on it, in place of the letter
+ var label:String{name ?? letter}
  var letter:String{
  var n=index+1, name=""
  while n>0{n-=1;name=String(UnicodeScalar(65+n%26)!)+name;n/=26}
@@ -1274,39 +1330,121 @@ extension Player{
  if marks.isEmpty{UserDefaults.standard.removeObject(forKey:markKey)}
  else if let data=try? JSONEncoder().encode(marks){UserDefaults.standard.set(data,forKey:markKey)}
  }
+ /// While editing, the marks at the places their sound has now.
+ func shownMarks(_ cuts:Cuts?)->[TapeMark]{
+ guard let cuts else{return marks}
+ return editMarks.compactMap{m in cuts.song(m.time).map{var m=m;m.time=$0;return m}}
+ }
+ /// The marks are the same ones as outside of editing: a change counts at once, whatever becomes of the edit.
+ private func changeMarks(naming id:UUID?=nil,_ change:(inout [TapeMark])->Void){
+ guard let file,let cuts=edit,!editSaving else{return}
+ if id==nil || editPast.last?.naming != id{editPast.append(EditStep(cuts:cuts,marks:editMarks,naming:id))} // a text is one step, not one for each letter
+ change(&editMarks);Edit.keep(file,editMarks)
+ }
  func addMark(){
- guard file != nil,duration>0,trimming==nil,!marks.contains(where:{abs($0.time-at)<0.02}) else{return}
+ if let edit{
+ guard duration>0,!shownMarks(edit).contains(where:{abs($0.time-at)<0.02}) else{return}
+ let used=Set(editMarks.map{$0.index}),index=(0...editMarks.count).first{!used.contains($0)} ?? editMarks.count,m=TapeMark(id:UUID(),time:edit.source(at),index:index)
+ changeMarks{$0.append(m)};return
+ }
+ guard file != nil,duration>0,!marks.contains(where:{abs($0.time-at)<0.02}) else{return}
  let used=Set(marks.map{$0.index})
  let index=(0...marks.count).first{!used.contains($0)} ?? marks.count
  marks.append(TapeMark(id:UUID(),time:at,index:index));saveMarks()
  }
+ func nameMark(_ id:UUID,_ text:String){
+ if edit != nil{
+ guard let i=editMarks.firstIndex(where:{$0.id==id}) else{return}
+ let text=text.trimmingCharacters(in:.whitespacesAndNewlines),new=text.isEmpty || text==editMarks[i].letter ? nil:text
+ if editMarks[i].name != new{changeMarks(naming:id){$0[i].name=new}}
+ return
+ }
+ guard let i=marks.firstIndex(where:{$0.id==id}) else{return}
+ let text=text.trimmingCharacters(in:.whitespacesAndNewlines),new=text.isEmpty || text==marks[i].letter ? nil:text
+ if marks[i].name != new{marks[i].name=new;saveMarks()}
+ }
  func reviseMark(_ id:UUID,to time:Double?){
+ if edit != nil{ // a moment of the file
+ guard let i=editMarks.firstIndex(where:{$0.id==id}) else{return}
+ changeMarks{if let time{$0[i].time=min(self.editWhole,max(0,time))}else{$0.remove(at:i)}}
+ return
+ }
  guard let i=marks.firstIndex(where:{$0.id==id}) else{return}
  if let time{marks[i].time=min(duration,max(0,time))}else{marks.remove(at:i)}
  saveMarks()
  }
 }
-private struct TapeLayer:View{
+extension NSCursor{
+ /// Where something drawn takes its place.
+ static let unseen=NSCursor(image:NSImage(size:NSSize(width:16,height:16),flipped:false){_ in true},hotSpot:.zero)
+ /// [ and ]: which edge the mouse has hold of.
+ static let brackets:[NSCursor]=[0,1].map{side in
+  let size=NSSize(width:20,height:26)
+  let image=NSImage(size:size,flipped:false){r in
+   let path=NSBezierPath(),inner:CGFloat=side==0 ? 13.5:6.5,back:CGFloat=side==0 ? 6.5:13.5
+   path.move(to:NSPoint(x:inner,y:4));path.line(to:NSPoint(x:back,y:4));path.line(to:NSPoint(x:back,y:22));path.line(to:NSPoint(x:inner,y:22))
+   path.lineCapStyle = .square;path.lineJoinStyle = .miter
+   path.lineWidth=5.5;NSColor.black.setStroke();path.stroke()
+   path.lineWidth=2.8;NSColor.white.setStroke();path.stroke()
+   return true
+  }
+  return NSCursor(image:image,hotSpot:NSPoint(x:side==0 ? 6.5:13.5,y:13))
+ }
+}
+extension Player{
+ var tagged:Bool{edit==nil ? !marks.isEmpty:!editMarks.isEmpty}
+ /// The room above the picture of the sound: for the tags of the marks, in full screen also for the edges of a loop.
+ func crown(_ expansion:CGFloat)->CGFloat{let small:CGFloat=tagged ? 20:0;return small+(24-small)*expansion}
+}
+struct TapeLayer:View{
  @ObservedObject var player:Player
+ let marks:[TapeMark]
  let width:CGFloat,top:CGFloat,bottom:CGFloat,begin:Double,span:Double
+ var cuts:Cuts?=nil // while editing the marks have the times of the file
  @State private var moving:UUID?
  @State private var delta=0.0
+ @State private var writing:UUID? // its text is being changed
+ @State private var text=""
+ @State private var before=""
+ @State private var soon:DispatchWorkItem?
+ @State private var doomed:TapeMark?
+ @State private var asking=false
+ @FocusState private var focused:Bool
  private struct Placement:Identifiable{
  let mark:TapeMark
- let x:Double,y:Double
+ let x:Double,y:Double,wide:Double,center:Double
  var id:UUID{mark.id}
  }
- private var placements:[Placement]{
- var ends=Array(repeating:-30.0,count:bottom-top>100 ? 4:2)
- var result=[Placement]()
- for mark in player.marks.sorted(by:{$0.time<$1.time}){
- let x=(mark.time-begin)*width/span
- guard x >= -0.01,x<=width+0.01 else{continue}
- let row=ends.firstIndex(where:{x-$0>=26}) ?? ends.firstIndex(of:ends.min()!)!
- ends[row]=x
- result.append(.init(mark:mark,x:x,y:top+11+Double(row)*21))
+ private static let face:NSFont={
+ let f=NSFont.systemFont(ofSize:13,weight:.bold),d=f.fontDescriptor.withDesign(.serif) ?? f.fontDescriptor
+ return NSFont(descriptor:d.withSymbolicTraits([.bold,.italic]),size:13) ?? f
+ }()
+ private func breadth(_ m:TapeMark)->Double{
+ let most=min(Double(width)*0.6,bottom-top>100 ? 180:110)
+ let w=((writing==m.id ? text:m.label) as NSString).size(withAttributes:[.font:Self.face]).width
+ return min(most,max(writing==m.id ? 48:24,Double(w.rounded(.up))+(writing==m.id ? 20:13)))
  }
- return result
+ private func write(_ m:TapeMark){before=m.name ?? "";text=m.label;writing=m.id}
+ private func finish(){writing=nil;focused=false;player.typing=false}
+ /// One row above the picture. Tags that would lie on each other move aside, as little as possible; their lines still lead to
+ /// the exact place. If there is no room for all of them they get narrower.
+ private var placements:[Placement]{
+ let on=marks.sorted{$0.time<$1.time}.map{($0,(($0.time-begin)*width/span))}.filter{$0.1 >= -0.01 && $0.1<=width+0.01}
+ guard !on.isEmpty else{return []}
+ let n=Double(on.count),room=Double(width)-2
+ var wide=on.map{breadth($0.0)},most=wide.max()!,gap=2.0
+ while most>24,wide.reduce(0,+)+gap*(n-1)>room{most-=2;wide=zip(wide,on).map{$1.0.id==writing ? $0:min($0,max(24,most))}}
+ let total=wide.reduce(0,+)
+ if n>1,total+gap*(n-1)>room{gap=(room-total)/(n-1)}
+ var from=[Double](),sum=0.0;for w in wide{from.append(sum);sum+=w+gap} // where each begins if they stand side by side
+ var groups=[(at:Double,count:Int)]() // tags that touch move together, to the middle of where they want to be
+ for i in on.indices{
+ var g=(at:on[i].1-wide[i]/2-from[i],count:1)
+ while let l=groups.last,l.at>g.at{g=((l.at*Double(l.count)+g.at*Double(g.count))/Double(l.count+g.count),l.count+g.count);groups.removeLast()}
+ groups.append(g)
+ }
+ let shift=groups.flatMap{Array(repeating:max(1,min(1+room-(sum-gap),$0.at)),count:$0.count)}
+ return on.indices.map{.init(mark:on[$0].0,x:on[$0].1,y:top-9,wide:wide[$0],center:shift[$0]+from[$0]+wide[$0]/2)}
  }
  var body:some View{
  ZStack(alignment:.topLeading){
@@ -1315,7 +1453,7 @@ private struct TapeLayer:View{
  let tint=Color(hex:[0xf5c67f,0xe38969,0xa4cabc][m.index%3])
  let dragging=moving==m.id
  let x=min(width,max(0,point.x+(dragging ? delta:0)))
- let center=max(13,min(width-13,x))
+ let wide=point.wide,center=dragging ? max(wide/2+1,min(width-wide/2-1,point.center+delta)):point.center,open=writing==m.id
  let seconds=begin+x/width*span
  Group{
  Path{path in
@@ -1325,32 +1463,49 @@ private struct TapeLayer:View{
  }.stroke(tint.opacity(dragging ? 1:0.72),lineWidth:dragging ? 1.5:0.85)
  ZStack{
  Path{path in
- path.move(to:CGPoint(x:2,y:0));path.addLine(to:CGPoint(x:24,y:0))
- path.addLine(to:CGPoint(x:22,y:17));path.addLine(to:CGPoint(x:14,y:17))
- path.addLine(to:CGPoint(x:12,y:21));path.addLine(to:CGPoint(x:10,y:17))
+ path.move(to:CGPoint(x:2,y:0));path.addLine(to:CGPoint(x:wide,y:0))
+ path.addLine(to:CGPoint(x:wide-2,y:17));path.addLine(to:CGPoint(x:wide/2+2,y:17))
+ path.addLine(to:CGPoint(x:wide/2,y:21));path.addLine(to:CGPoint(x:wide/2-2,y:17))
  path.addLine(to:CGPoint(x:0,y:17));path.closeSubpath()
  }.fill(LinearGradient(colors:[tint,tint.opacity(0.95),tint],startPoint:.top,endPoint:.bottom))
- HStack(spacing:2){ForEach(0..<7,id:\.self){_ in Rectangle().fill(.white.opacity(0.11)).frame(width:1,height:16)}}.offset(y:-2)
- Text(m.letter).font(.system(size:13,weight:.bold,design:.serif)).italic().foregroundStyle(.black.opacity(0.82)).offset(y:-2)
- }.frame(width:24,height:21).rotationEffect(.degrees(m.index%2==0 ? -5:5))
+ HStack(spacing:2){ForEach(0..<max(1,Int(wide*7/24)),id:\.self){_ in Rectangle().fill(.white.opacity(0.11)).frame(width:1,height:16)}}.offset(y:-2)
+ if open{
+ TextField("",text:$text,prompt:Text(m.letter)).textFieldStyle(.plain).multilineTextAlignment(.center)
+ .font(.system(size:13,weight:.bold,design:.serif)).italic().foregroundStyle(.black.opacity(0.88)).tint(.black)
+ .focused($focused).padding(.horizontal,5).offset(y:-2).accessibilityLabel("Text on the mark")
+ .onAppear{DispatchQueue.main.async{player.typing=true;focused=true}}
+ .onChange(of:text){player.nameMark(m.id,text)}
+ .onSubmit{finish()}
+ .onExitCommand{player.nameMark(m.id,before);finish()}
+ .onChange(of:focused){if !focused,writing==m.id{finish()}}
+ }else{
+ Text(m.label).font(.system(size:13,weight:.bold,design:.serif)).italic().lineLimit(1).foregroundStyle(.black.opacity(0.82)).padding(.horizontal,3).offset(y:-2)
+ }
+ }.frame(width:wide,height:21).part("tag."+m.id.uuidString).rotationEffect(.degrees(open ? 0:(m.index%2==0 ? -5:5)*24/wide))
  .shadow(color:.black.opacity(0.7),radius:1,y:1).position(x:center,y:point.y)
  if dragging{
  Text(String(format:"%d:%02d.%03d",Int(seconds)/60,Int(seconds)%60,Int(seconds*1000)%1000))
  .font(.system(size:11,design:.monospaced)).foregroundStyle(ivory).padding(3).background(.black.opacity(0.9))
  .position(x:min(width-40,max(40,x)),y:min(bottom-10,point.y+25))
  }
- }.allowsHitTesting(false)
- PointerSurface(panning:{player.pan($0*24/width)}){origin,pos,ended,clicks in
+ }.allowsHitTesting(open).opacity(cuts != nil && !dragging && !open && cuts!.song(m.time)==nil ? 0.45:1).zIndex(dragging || open ? 1:0)
+ if !open{PointerSurface(panning:{player.pan($0*wide/width)}){origin,pos,ended,clicks in
  let dx=pos.x-origin.x
  if ended{
  moving=nil;delta=0
  if abs(dx)>2{player.reviseMark(m.id,to:m.time+dx*span/width)}
- else if clicks>=2{player.reviseMark(m.id,to:nil)}
- else{player.seek(m.time)}
+ else if clicks>=2{soon?.cancel();soon=nil;doomed=m;asking=true}
+ else{
+ player.seek(cuts?.near(m.time) ?? m.time);soon?.cancel()
+ let work=DispatchWorkItem{if let now=(player.edit==nil ? player.marks:player.editMarks).first(where:{$0.id==m.id}),!asking{write(now)}} // unless a second click follows
+ soon=work;DispatchQueue.main.asyncAfter(deadline:.now()+min(0.5,NSEvent.doubleClickInterval),execute:work)
+ }
  }else{moving=m.id;delta=dx}
- }.frame(width:24,height:20).position(x:max(13,min(width-13,point.x)),y:point.y)
- .help(m.letter+" · Click to go there, drag to move, double-click to remove")
+ }.frame(width:wide,height:20).position(x:point.center,y:point.y)
+ .help(m.label+" · Click to go there and change the text, drag to move, double-click to delete")}
  }
  }.frame(width:width,height:bottom,alignment:.topLeading)
+ .ask($asking,"Delete the mark “"+(doomed?.label ?? "")+"”?",[.init(title:"Delete",kind:.grave){if let doomed{player.reviseMark(doomed.id,to:nil)}}])
+ .onDisappear{soon?.cancel();if writing != nil{finish()}}
  }
 }

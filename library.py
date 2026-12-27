@@ -3,7 +3,7 @@ from pathlib import Path
 from hashlib import sha256
 base=Path.home()/"Turnaround Library"
 if not base.is_dir() and (Path.home()/"Spotider").is_dir():base=Path.home()/"Spotider" # the name up to 1.55, when it could not be moved
-import sys, tempfile, filecmp, shutil
+import sys, tempfile, filecmp, shutil, signal
 packed=Path(__file__).resolve().parent/"tools/bin" # there in the copy from a disk image
 def tool(name):return str((packed if packed.is_dir() else Path("/opt/homebrew/bin"))/name)
 
@@ -78,45 +78,110 @@ if __name__=="__main__" and sys.argv[1:2]==["--still"]:
         sys.stdout.buffer.write(still(sys.argv[2],stream,length,960))
     sys.exit(0)
 
-def trim(path,start,end):
+def stop(*_):raise SystemExit(1) # asked to stop: what was begun is cleared away
+def probe(file,*args):
+    return json.loads(subprocess.check_output([tool("ffprobe"),"-v","error","-protocol_whitelist","file",*args,"-of","json",str(file)]))
+def begins(info):return float((info.get("streams") or [{}])[0].get("start_time") or 0)
+def retitled(path,label):
+    """The title of a song that is saved beside the one it was made from. None if it has none, then the name of the file counts."""
+    import re
+    title=tags_of(probe(path,"-select_streams","a:0","-show_entries","stream=index:stream_tags:format=format_name:format_tags")).get("title")
+    return re.sub(r" \(Edit(?: \d+)?\)$","",title)+" "+label if title and label else None
+def carry(path,new):
+    if subprocess.run(["/usr/bin/xattr","-p","local.spotider.imported",str(path)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode==0:
+        subprocess.check_call(["/usr/bin/xattr","-w","local.spotider.imported","1",str(new)])
+
+def trim(path,start,end,label=None):
     """Writes the part from start to end (seconds of sound) to a hidden file beside the song and says where in it the song
     begins. Sound that lost something when it was made is cut without being made again, so to the nearest packet."""
     from uuid import uuid4
     path=path.resolve(strict=True)
-    def probe(file,*args):
-        return json.loads(subprocess.check_output([tool("ffprobe"),"-v","error","-protocol_whitelist","file",*args,"-of","json",str(file)]))
-    def begins(info):return float((info.get("streams") or [{}])[0].get("start_time") or 0)
     info=probe(path,"-select_streams","a:0","-show_entries","stream=codec_name,start_time:format=start_time")
     sound,zero,codec=begins(info),float(info["format"].get("start_time") or 0),info["streams"][0]["codec_name"]
     stream=moving(path)[0] if path.suffix.lower() in films else None
     new=path.with_name(".trim-"+uuid4().hex+path.suffix)
     at,left=sound+start,0.0
+    title=retitled(path,label);named=["-metadata","title="+title] if title else []
     base_=[tool("ffmpeg"),"-nostdin","-loglevel","error","-protocol_whitelist","file,pipe"]
     try:
         if stream is None:
             seek=["-ss",f"{max(0,at-zero):.6f}"] # in an Ogg file a jump lands somewhere before; there it is read from the beginning
             plain=codec.startswith("pcm_") or codec in ("flac","alac")
-            subprocess.check_call(base_+(["-i",str(path),*seek] if path.suffix.lower() in (".ogg",".oga",".opus") else [*seek,"-i",str(path)])+["-t",f"{end-start:.6f}","-map","0:a:0","-map_metadata","0","-c:a",codec if plain else "copy",str(new)])
-            dress(path,new)
+            subprocess.check_call(base_+(["-i",str(path),*seek] if path.suffix.lower() in (".ogg",".oga",".opus") else [*seek,"-i",str(path)])+["-t",f"{end-start:.6f}","-map","0:a:0","-map_metadata","0",*named,"-c:a",codec if plain else "copy",str(new)])
+            dress(path,new,title)
         else: # the picture has to begin with a whole one
             packets=probe(path,"-select_streams",str(stream),"-read_intervals",f"{at:.6f}%+#1","-show_entries","packet=pts_time,flags").get("packets") or [{}]
             key=float(packets[0].get("pts_time") or zero)
             key=key if key<=at else zero
-            subprocess.check_call(base_+["-ss",f"{max(0,key-zero):.6f}","-i",str(path),"-t",f"{end+sound-key:.6f}","-map",f"0:{stream}","-map","0:a:0","-map_metadata","0","-c","copy",str(new)])
+            subprocess.check_call(base_+["-ss",f"{max(0,key-zero):.6f}","-i",str(path),"-t",f"{end+sound-key:.6f}","-map",f"0:{stream}","-map","0:a:0","-map_metadata","0",*named,"-c","copy",str(new)])
             pic=probe(new,"-select_streams","v:0","-show_entries","stream=start_time")
             left=max(0,at-key+begins(pic)-begins(probe(new,"-select_streams","a:0","-show_entries","stream=start_time")))
         got=float(probe(new,"-show_entries","format=duration")["format"]["duration"])
         if got<(end-start)*0.8-0.2:raise ValueError("too short")
-        for name in ("local.spotider.imported",):
-            if subprocess.run(["/usr/bin/xattr","-p",name,str(path)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode==0:
-                subprocess.check_call(["/usr/bin/xattr","-w",name,"1",str(new)])
-        note(path,new)
+        carry(path,new)
+        if not label:note(path,new)
         return dict(file=str(new),**{"from":left},length=end-start)
     except BaseException:
         new.unlink(missing_ok=True)
         raise
 
-def dress(old,new):
+def make(path,sound,pieces,suffix,label=None):
+    """Writes a song that was put together from several pieces to a hidden file beside the old one. `sound` is the finished
+    sound, exactly as it is heard; the picture of a video is put together here. Everything keeps the kind it had."""
+    from uuid import uuid4
+    path=path.resolve(strict=True)
+    info=probe(path,"-select_streams","a:0","-show_entries","stream=codec_name,start_time,bit_rate,sample_fmt,bits_per_raw_sample,bits_per_sample,channels:format=start_time,bit_rate,duration")
+    a,f=info["streams"][0],info["format"]
+    stream=moving(path)[0] if path.suffix.lower() in films else None
+    def number(v):
+        try:return float(v)
+        except (TypeError,ValueError):return 0.0
+    codec,wide=a["codec_name"],int(a.get("channels") or 2)
+    rate=number(a.get("bit_rate")) or (number(f.get("bit_rate")) if stream is None else 0)
+    if codec in ("flac","alac"):
+        deep=max(number(a.get("bits_per_raw_sample")),0 if a.get("sample_fmt","").startswith("s16") else 24)>16
+        kind=["-c:a",codec,"-sample_fmt",("s32" if deep else "s16")+("p" if codec=="alac" else "")]+(["-bits_per_raw_sample","24"] if deep else [])
+    elif codec=="mp3": # made again once, so rather a little better than it was
+        kind=["-c:a","libmp3lame","-b:a",str(next((k for k in (128,160,192,224,256,320) if k*1000>=max(rate-1500,wide*96000)),320))+"k"]
+    elif codec in ("aac","vorbis"):kind=["-c:a",dict(aac="aac_at",vorbis="libvorbis")[codec],"-b:a",str(int(max(min(rate,wide*160000),wide*96000)))]
+    elif codec=="opus":kind=["-c:a","libopus","-b:a",str(int(max(min(rate,wide*160000),wide*80000)))]
+    else:kind=["-c:a",codec] # what is written exactly as it is
+    new=path.with_name(".trim-"+uuid4().hex+suffix)
+    base_=[tool("ffmpeg"),"-nostdin","-loglevel","error","-protocol_whitelist","file,pipe"]
+    title=retitled(path,label);named=["-metadata","title="+title] if title else []
+    total=sum(b-a for a,b in pieces)
+    try:
+        if stream is None:
+            subprocess.check_call(base_+["-i",str(sound),"-i",str(path),"-map","0:a:0","-map_metadata","1",*named,*kind,str(new)])
+            dress(path,new,title)
+        else:
+            v=probe(path,"-select_streams",str(stream),"-show_entries","stream=codec_name,bit_rate,pix_fmt")["streams"][0]
+            shift=begins(info)-number(f.get("start_time"))
+            was=number(v.get("bit_rate")) or max(0,number(f.get("bit_rate"))-(rate or 160000))
+            pace=str(int(min(60e6,max(1.2e6,was*(1.3 if v["codec_name"] in ("h264","hevc") else 2.2)))))
+            ten="10" in v.get("pix_fmt","")
+            look=["-c:v","hevc_videotoolbox","-profile:v","main10","-pix_fmt","p010le","-tag:v","hvc1"] if ten else ["-c:v","h264_videotoolbox","-pix_fmt","yuv420p"]
+            with tempfile.TemporaryDirectory(prefix="Turnaround-") as room:
+                lines=[]
+                for i,(from_,to) in enumerate(pieces):
+                    part=Path(room)/f"{i}.mp4"
+                    subprocess.check_call(base_+["-ss",f"{max(0,shift+from_):.6f}","-i",str(path),"-t",f"{to-from_:.6f}","-map",f"0:{stream}","-an","-sn","-dn","-fps_mode","passthrough",*look,"-b:v",pace,"-bf","0","-allow_sw","1","-video_track_timescale","90000","-map_metadata","-1",str(part)])
+                    # where the picture is over before the sound there is nothing to put in
+                    if probe(part,"-show_entries","stream=index").get("streams"):lines.append(f"file '{part.name}'\ninpoint 0\nduration {to-from_:.6f}\n")
+                    elif lines:lines[-1]=lines[-1].rsplit("duration ",1)[0]+f"duration {float(lines[-1].rsplit('duration ',1)[1])+to-from_:.6f}\n"
+                    else:raise ValueError("no picture at the beginning")
+                (Path(room)/"list.txt").write_text("".join(lines))
+                subprocess.check_call(base_+["-copyts","-f","concat","-safe","0","-i",str(Path(room)/"list.txt"),"-i",str(sound),"-i",str(path),"-map","0:v:0","-map","1:a:0","-map_metadata","2:g","-map_chapters","-1",*named,"-c:v","copy",*(["-tag:v","hvc1"] if ten and suffix.lower() in (".mp4",".mov",".m4v") else []),*kind,str(new)])
+        got=float(probe(new,"-show_entries","format=duration")["format"]["duration"])
+        if abs(got-total)>0.5+total*0.002:raise ValueError("wrong length")
+        carry(path,new)
+        if not label:note(path,new)
+        return dict(file=str(new),**{"from":0},length=total)
+    except BaseException:
+        new.unlink(missing_ok=True)
+        raise
+
+def dress(old,new,title=None):
     """Title, artist, words and cover, exactly as they were."""
     from mutagen import File
     from mutagen.id3 import ID3
@@ -130,6 +195,9 @@ def dress(old,new):
         a.tags.delall("TLEN")
         if a.tags.version[1]==3:a.tags.update_to_v23();a.tags.save(new,v2_version=3)
         else:a.tags.save(new)
+        if title:
+            from mutagen.id3 import TIT2
+            t=ID3(new);t.setall("TIT2",[TIT2(encoding=1,text=title)]);t.save(new,v2_version=3 if a.tags.version[1]==3 else 4)
     elif isinstance(a,(FLAC,OggOpus,OggVorbis,MP4)):
         if b.tags is None:b.add_tags()
         b.tags.clear()
@@ -137,9 +205,19 @@ def dress(old,new):
             for k,v in a.tags.items():b.tags[k]=v
         else:
             for k,v in a.tags:b.tags.append((k,v))
+        if title:b.tags["\xa9nam" if isinstance(a,MP4) else "title"]=[title]
         if isinstance(a,FLAC):
             b.clear_pictures()
             for picture in a.pictures:b.add_picture(picture)
+        b.save()
+    elif isinstance(a.tags,ID3) and old.suffix.lower() in (".wav",".wave",".aif",".aiff",".aifc"):
+        if b.tags is None:b.add_tags()
+        b.tags.clear()
+        for frame in a.tags.values():b.tags.add(frame)
+        b.tags.delall("TLEN")
+        if title:
+            from mutagen.id3 import TIT2
+            b.tags.setall("TIT2",[TIT2(encoding=1,text=title)])
         b.save()
 
 def note(old,new):
@@ -153,7 +231,14 @@ def note(old,new):
         except (OSError,ValueError,LookupError,TypeError):pass
 
 if __name__=="__main__" and sys.argv[1:2]==["--trim"]:
-    print(json.dumps(trim(Path(sys.argv[2]),float(sys.argv[3]),float(sys.argv[4]))))
+    signal.signal(signal.SIGTERM,stop)
+    print(json.dumps(trim(Path(sys.argv[2]),float(sys.argv[3]),float(sys.argv[4]),*sys.argv[5:6])))
+    sys.exit(0)
+
+if __name__=="__main__" and sys.argv[1:2]==["--make"]: # song, sound, "from,to,from,to…", ending of the name, label
+    signal.signal(signal.SIGTERM,stop)
+    spots=[float(x) for x in sys.argv[4].split(",")]
+    print(json.dumps(make(Path(sys.argv[2]),Path(sys.argv[3]),list(zip(spots[::2],spots[1::2])),sys.argv[5],*sys.argv[6:7])))
     sys.exit(0)
 
 if __name__=="__main__" and sys.argv[1:2]==["--import"]:

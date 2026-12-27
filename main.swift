@@ -834,10 +834,10 @@ struct Panel:View {
  NSApp.keyWindow?.makeFirstResponder(nil)
  if !job.running{job.local=nil;job.added=nil;job.link="";job.videoURL=nil;job.ready=false;job.status=""}
  job.player.load(entry.name,autoplay:true,fromStart:true)
- },trim:{entry in
+ },edit:{entry in
  NSApp.keyWindow?.makeFirstResponder(nil)
  if !job.running{job.local=nil;job.added=nil;job.link="";job.videoURL=nil;job.ready=false;job.status=""}
- job.player.startTrim(entry.src,recent:entry.name)
+ job.player.startEdit(entry.src,recent:entry.name)
  },takeOut:{try job.takeOut($0,of:library)},delete:{try job.delete($0,of:library)})
  }
  var body:some View{
@@ -1023,7 +1023,7 @@ final class ChassisController:NSViewController,NSWindowDelegate{
  win.flight?.unseen={[weak player] in player?.unseen=$0;Showcase.shown?.hold($0)}
  win.flight?.outside={[weak player] in
  var e=Extras()
- if let p=player{if p.duration>0{e.pin=(p.at/p.duration-p.offset)*p.zoom};if !p.hasFilm{e.film=Showcase.shown?.still();e.logo=MainActor.assumeIsolated{Cover.picture()}}}
+ if let p=player{if p.duration>0{e.pin=(p.pin-p.offset)*p.zoom};if !p.hasFilm{e.film=Showcase.shown?.still();e.logo=MainActor.assumeIsolated{Cover.picture()}}}
  return e
  }
  win.styleMask=[.titled,.closable,.miniaturizable,.resizable,.fullSizeContentView]
@@ -1096,6 +1096,7 @@ class Delegate:NSObject,NSApplicationDelegate {
  sub.addItem(.separator());sub.addItem(withTitle:"Quit Turnaround",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
  let edit=menu.addItem(withTitle:"Edit",action:nil,keyEquivalent:""), edits=NSMenu(title:"Edit")
  edit.submenu=edits
+ edits.addItem(withTitle:"Undo",action:#selector(undoStep),keyEquivalent:"z").target=self;edits.addItem(.separator())
  for (name,key,sel) in [("Select All","a","selectAll:"),("Copy","c","copy:"),("Paste","v","paste:"),("Cut","x","cut:")]{edits.addItem(withTitle:name,action:NSSelectorFromString(sel),keyEquivalent:key)}
  edits.addItem(.separator());edits.addItem(withTitle:"Search Library",action:#selector(find),keyEquivalent:"f").target=self
  let frame=menu.addItem(withTitle:"Window",action:nil,keyEquivalent:""), frames=NSMenu(title:"Window")
@@ -1121,13 +1122,16 @@ class Delegate:NSObject,NSApplicationDelegate {
  switch event.keyCode{
  case 123:p.seek(p.at-step)
  case 124:p.seek(p.at+step)
- case 53 where p.trimming != nil:p.cancelTrim()
+ case 53 where p.edit != nil:p.cancelEdit()
+ case 51 where p.fullEdit,117 where p.fullEdit:p.deletePiece()
  default:
  switch event.charactersIgnoringModifiers?.lowercased(){
  case "+","=":p.zoomAtPin(2)
  case "-","_":p.zoomAtPin(0.5)
  case ",","<","，","《":if p.studio{p.nudge(false,fine:event.modifierFlags.contains(.shift))}
  case ".",">","。","》":if p.studio{p.nudge(true,fine:event.modifierFlags.contains(.shift))}
+ case "s" where p.fullEdit:if !event.isARepeat{p.splitEdit()}
+ case "t" where p.fullEdit:if !event.isARepeat{self.slipDown=ProcessInfo.processInfo.systemUptime;self.slipWas=p.slipping;p.slipping=true}
  case "b":if !event.isARepeat{p.addMark()}
  case "r":if !event.isARepeat{p.replay()}
  case "l":if !event.isARepeat{p.toggleLoop()}
@@ -1136,17 +1140,30 @@ class Delegate:NSObject,NSApplicationDelegate {
  }
  return nil
  }
+ // T: held, it lets the inside of a piece move; pressed once, it stays that way until it is pressed again
+ NSEvent.addLocalMonitorForEvents(matching:.keyUp){[weak self] event in
+ if let self,let down=self.slipDown,event.keyCode==17 || event.charactersIgnoringModifiers?.lowercased()=="t"{
+ self.slipDown=nil
+ if self.slipWas || ProcessInfo.processInfo.systemUptime-down>0.3{self.job.player.slipping=false}
+ }
+ return event
+ }
+ NotificationCenter.default.addObserver(forName:NSApplication.didResignActiveNotification,object:nil,queue:.main){[weak self] _ in self?.slipDown=nil;if self?.job.player.slipping==true{self?.job.player.slipping=false}}
  window=ChassisController(job:job).makeWindow()
  window.center();window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
  DispatchQueue.main.async{self.window.makeFirstResponder(nil)} // the keys are for practising, not for the link field
  remote=Remote(job.player)
- Update.shared.hold={[weak job] in job?.running==true ? "A song is still downloading. Update when it is done.":nil}
+ Update.shared.hold={[weak job] in job?.running==true ? "A song is still downloading. Update when it is done.":job?.player.editSaving==true ? "A song is still being written. Update when it is done.":nil}
  DispatchQueue.main.asyncAfter(deadline:.now()+1){(self.window as? ChassisWindow)?.flight?.warm()}
  // asked to quit from outside: do it properly, so that nothing is lost
  signal(SIGTERM){_ in}
  let s=DispatchSource.makeSignalSource(signal:SIGTERM,queue:.main);s.setEventHandler{NSApp.terminate(nil)};s.resume();termination=s
  }
+ private var slipDown:Double?,slipWas=false
  private var remote:Remote?,termination:DispatchSourceSignal?
+ @objc func undoStep(){
+ if let text=window.firstResponder as? NSTextView{text.undoManager?.undo()}else{job.player.undoEdit()}
+ }
  @objc func find(){NotificationCenter.default.post(name:.findSong,object:nil)}
  @objc func about(){window.makeKeyAndOrderFront(nil);(window.contentViewController as? ChassisController)?.bar.wave.show()}
  @MainActor @objc func update(){
@@ -1165,7 +1182,7 @@ class Delegate:NSObject,NSApplicationDelegate {
  if let url=urls.first(where:Player.accepts){job.playLocal(url);window?.makeKeyAndOrderFront(nil)}
  }
  func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool{true}
- func applicationWillTerminate(_ notification:Notification){if job.running{job.stop()};job.player.remember();job.player.dispose()}
+ func applicationWillTerminate(_ notification:Notification){if job.running{job.stop()};job.player.remember();job.player.leaveEdit();Edit.stop();job.player.dispose()}
 }
 let app=NSApplication.shared, delegate=Delegate()
 app.delegate=delegate;app.setActivationPolicy(.regular);app.run()
