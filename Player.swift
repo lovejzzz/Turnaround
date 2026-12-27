@@ -15,9 +15,10 @@ private final class Wanted:@unchecked Sendable{
 }
 class Player: ObservableObject {
  @Published var marks=[TapeMark]()
- @Published var edit:Cuts?{didSet{if edit==nil{editPast=[];editPick=nil;slashed=nil;slipping=false;editMarks=[]}}} // the whole file is on, with the pieces of the song
+ @Published var edit:Cuts?{didSet{if edit==nil{editPast=[];editPick=nil;editGap=nil;slashed=nil;slipping=false;editMarks=[]}}} // the whole file is on, with the pieces of the song
  @Published var editPast=[EditStep]() // what Undo goes back to
- @Published var editPick:Int?
+ @Published var editPick:Int?{didSet{if editPick != nil{editGap=nil}}}
+ @Published var editGap:Int? // a grey part instead: the one before this piece
  @Published var slipping=false // T is held
  @Published var slashed:Slash? // the cut that was made last
  @Published var editMarks=[TapeMark]() // all marks, at their places in the file
@@ -1146,6 +1147,7 @@ struct Deck:View {
  }.buttonStyle(.plain).help("Mark this place  (B)").accessibilityLabel("Mark this place").disabled(player.duration==0 || player.editSaving).opacity(player.editSaving ? 0.4:1)
  .glassPanel().part("mark").padding(.leading,6)
  Spacer()
+ if player.edit != nil{EditKeys(p:player).glassPanel().part("loop")}else{
  HStack(spacing:0){
  Button{player.toggleLoop()}label:{
  HStack(spacing:7){Image(systemName:"repeat");Text("LOOP").tracking(1.2)}
@@ -1153,7 +1155,8 @@ struct Deck:View {
  }.buttonStyle(.plain).help(player.region==nil ? "Loop from the playhead  (L)":"Clear the loop  (L)").accessibilityLabel(player.region==nil ? "Loop "+player.secondsText:"Clear the loop").disabled(player.duration==0)
  Rectangle().fill(ivory.opacity(0.22)).frame(width:1,height:19)
  LoopLength(p:player)
- }.disabled(player.edit != nil).opacity(player.edit==nil ? 1:0.4).glassPanel().part("loop")
+ }.glassPanel().part("loop")
+ }
  }.font(.system(size:12,weight:.semibold,design:.monospaced)).padding(.horizontal,8)
  transportKeys(true)
  }
@@ -1396,16 +1399,34 @@ extension Player{
  /// The room above the picture of the sound: for the tags of the marks, in full screen also for the edges of a loop.
  func crown(_ expansion:CGFloat)->CGFloat{let small:CGFloat=tagged ? 20:0;return small+(24-small)*expansion}
 }
+/// The text of a tag while it is being changed: the same letters in the same place, with a caret or a light over what is chosen.
+private struct TagText:View{
+ let text:String,empty:String,face:NSFont,selection:NSRange,wide:CGFloat
+ @State private var lit=true
+ private func long(_ s:String)->CGFloat{(s as NSString).size(withAttributes:[.font:face]).width}
+ var body:some View{
+ let ns=text as NSString,a=min(ns.length,max(0,selection.location)),b=min(ns.length,a+max(0,selection.length))
+ let whole=long(text),x=long(ns.substring(to:a)),y=long(ns.substring(to:b)),shift=whole>wide ? min(0,max(wide-whole,wide*0.7-y)):(wide-whole)/2
+ ZStack(alignment:.leading){
+ if b>a{RoundedRectangle(cornerRadius:1.5).fill(.white.opacity(0.45)).frame(width:y-x+2,height:15).offset(x:shift+x-1)}
+ Text(text.isEmpty ? empty:text).font(.system(size:13,weight:.bold,design:.serif)).italic().fixedSize().foregroundStyle(.black.opacity(text.isEmpty ? 0.3:0.82)).offset(x:text.isEmpty ? (wide-long(empty))/2:shift)
+ if a==b{Rectangle().fill(.black.opacity(lit ? 0.8:0)).frame(width:1.2,height:14).offset(x:text.isEmpty ? (wide-long(empty))/2:shift+x)}
+ }.frame(width:wide,height:17,alignment:.leading).clipped().allowsHitTesting(false).accessibilityHidden(true)
+ .task(id:selection){lit=true;while !Task.isCancelled{try? await Task.sleep(for:.milliseconds(530));if !Task.isCancelled{lit.toggle()}}}
+ }
+}
 struct TapeLayer:View{
  @ObservedObject var player:Player
  let marks:[TapeMark]
  let width:CGFloat,top:CGFloat,bottom:CGFloat,begin:Double,span:Double
  var cuts:Cuts?=nil // while editing the marks have the times of the file
+ var aside:CGFloat=0 // at the right end something else stands in the row of the tags
  @State private var moving:UUID?
  @State private var delta=0.0
  @State private var writing:UUID? // its text is being changed
  @State private var text=""
  @State private var before=""
+ @State private var chosen=NSRange(location:0,length:0) // in the text that is being changed
  @State private var soon:DispatchWorkItem?
  @State private var doomed:TapeMark?
  @State private var asking=false
@@ -1421,17 +1442,18 @@ struct TapeLayer:View{
  }()
  private func breadth(_ m:TapeMark)->Double{
  let most=min(Double(width)*0.6,bottom-top>100 ? 180:110)
- let w=((writing==m.id ? text:m.label) as NSString).size(withAttributes:[.font:Self.face]).width
- return min(most,max(writing==m.id ? 48:24,Double(w.rounded(.up))+(writing==m.id ? 20:13)))
+ let w=((writing==m.id && !text.isEmpty ? text:m.label) as NSString).size(withAttributes:[.font:Self.face]).width
+ return min(most,max(24,Double(w.rounded(.up))+13))
  }
- private func write(_ m:TapeMark){before=m.name ?? "";text=m.label;writing=m.id}
+ private func write(_ m:TapeMark){before=m.name ?? "";text=m.label;chosen=NSRange(location:0,length:(text as NSString).length);writing=m.id}
  private func finish(){writing=nil;focused=false;player.typing=false}
  /// One row above the picture. Tags that would lie on each other move aside, as little as possible; their lines still lead to
  /// the exact place. If there is no room for all of them they get narrower.
+ private func along(_ s:Double)->Double{cuts?.tape(s) ?? s}
  private var placements:[Placement]{
- let on=marks.sorted{$0.time<$1.time}.map{($0,(($0.time-begin)*width/span))}.filter{$0.1 >= -0.01 && $0.1<=width+0.01}
+ let on=marks.filter{m in cuts?.closed.contains{m.time>$0.from+0.0005 && m.time<$0.to-0.0005} != true}.sorted{$0.time<$1.time}.map{($0,((along($0.time)-begin)*width/span))}.filter{$0.1 >= -0.01 && $0.1<=width+0.01}
  guard !on.isEmpty else{return []}
- let n=Double(on.count),room=Double(width)-2
+ let n=Double(on.count),room=Double(width-aside)-2
  var wide=on.map{breadth($0.0)},most=wide.max()!,gap=2.0
  while most>24,wide.reduce(0,+)+gap*(n-1)>room{most-=2;wide=zip(wide,on).map{$1.0.id==writing ? $0:min($0,max(24,most))}}
  let total=wide.reduce(0,+)
@@ -1453,8 +1475,8 @@ struct TapeLayer:View{
  let tint=Color(hex:[0xf5c67f,0xe38969,0xa4cabc][m.index%3])
  let dragging=moving==m.id
  let x=min(width,max(0,point.x+(dragging ? delta:0)))
- let wide=point.wide,center=dragging ? max(wide/2+1,min(width-wide/2-1,point.center+delta)):point.center,open=writing==m.id
- let seconds=begin+x/width*span
+ let wide=point.wide,center=dragging ? max(wide/2+1,min(width-aside-wide/2-1,point.center+delta)):point.center,open=writing==m.id
+ let shown=begin+x/width*span,seconds=cuts?.file(shown) ?? shown
  Group{
  Path{path in
  path.move(to:CGPoint(x:center,y:point.y+6))
@@ -1470,9 +1492,12 @@ struct TapeLayer:View{
  }.fill(LinearGradient(colors:[tint,tint.opacity(0.95),tint],startPoint:.top,endPoint:.bottom))
  HStack(spacing:2){ForEach(0..<max(1,Int(wide*7/24)),id:\.self){_ in Rectangle().fill(.white.opacity(0.11)).frame(width:1,height:16)}}.offset(y:-2)
  if open{
- TextField("",text:$text,prompt:Text(m.letter)).textFieldStyle(.plain).multilineTextAlignment(.center)
+ TagText(text:text,empty:m.letter,face:Self.face,selection:chosen,wide:wide-7).offset(y:-2)
+ // the keyboard goes to a field that is not seen, so the tag looks as it always does
+ TextField("",text:$text).textFieldStyle(.plain).multilineTextAlignment(.center)
  .font(.system(size:13,weight:.bold,design:.serif)).italic().foregroundStyle(.black.opacity(0.88)).tint(.black)
- .focused($focused).padding(.horizontal,5).offset(y:-2).accessibilityLabel("Text on the mark")
+ .focused($focused).padding(.horizontal,5).offset(y:-2).opacity(0.011).accessibilityLabel("Text on the mark")
+ .onReceive(NotificationCenter.default.publisher(for:NSTextView.didChangeSelectionNotification)){n in if focused,let v=n.object as? NSTextView,v.isFieldEditor{chosen=v.selectedRange()}}
  .onAppear{DispatchQueue.main.async{player.typing=true;focused=true}}
  .onChange(of:text){player.nameMark(m.id,text)}
  .onSubmit{finish()}
@@ -1481,7 +1506,7 @@ struct TapeLayer:View{
  }else{
  Text(m.label).font(.system(size:13,weight:.bold,design:.serif)).italic().lineLimit(1).foregroundStyle(.black.opacity(0.82)).padding(.horizontal,3).offset(y:-2)
  }
- }.frame(width:wide,height:21).part("tag."+m.id.uuidString).rotationEffect(.degrees(open ? 0:(m.index%2==0 ? -5:5)*24/wide))
+ }.frame(width:wide,height:21).part("tag."+m.id.uuidString).rotationEffect(.degrees((m.index%2==0 ? -5:5)*24/wide))
  .shadow(color:.black.opacity(0.7),radius:1,y:1).position(x:center,y:point.y)
  if dragging{
  Text(String(format:"%d:%02d.%03d",Int(seconds)/60,Int(seconds)%60,Int(seconds*1000)%1000))
@@ -1493,7 +1518,7 @@ struct TapeLayer:View{
  let dx=pos.x-origin.x
  if ended{
  moving=nil;delta=0
- if abs(dx)>2{player.reviseMark(m.id,to:m.time+dx*span/width)}
+ if abs(dx)>2{player.reviseMark(m.id,to:cuts.map{$0.file($0.tape(m.time)+dx*span/width)} ?? m.time+dx*span/width)}
  else if clicks>=2{soon?.cancel();soon=nil;doomed=m;asking=true}
  else{
  player.seek(cuts?.near(m.time) ?? m.time);soon?.cancel()

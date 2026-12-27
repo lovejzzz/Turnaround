@@ -1,12 +1,13 @@
 import SwiftUI
 
-/// The playhead. It comes in two where the song can be cut: `open` is 0 as always, 1 when the mouse is at it, 2 when a click cuts.
+/// The playhead. It comes in two where the song can be cut: `open` is 0 as always, 1 when the mouse is at its line.
 /// Nothing of it stands beyond `lo` and `hi`, the ends of the song.
 struct Pin:Shape{
  var x:CGFloat,lo:CGFloat,hi:CGFloat
  var open:CGFloat
  var gap=false // what is between the halves instead of the halves
- var animatableData:CGFloat{get{open} set{open=newValue}}
+ var blade:CGFloat=0 // more than 0: the head is being a blade, which is drawn above everything else
+ var animatableData:AnimatablePair<CGFloat,CGFloat>{get{.init(open,blade)} set{open=newValue.first;blade=newValue.second}}
  func path(in r:CGRect)->Path{
   let o=max(0,open),near=min(1,o),k=1+0.55*near,half=1.3*near+1.9*max(0,o-1),line=0.8+0.5*near
   func at(_ d:CGFloat,_ y:CGFloat)->CGPoint{CGPoint(x:min(hi,max(lo,x+d)),y:y)}
@@ -18,23 +19,33 @@ struct Pin:Shape{
   let inner=half<0.5 ? 2*half-0.5:half // closed, they overlap: side by side a fine seam would show
   for s in [CGFloat(-1),1]{
    let half5=half+5*k,out=half+line
-   let one=[at(s*inner,0),at(s*half5,0),at(s*half5,7*k),at(s*out,12*k-line),at(s*out,r.height),at(s*inner,r.height)]
+   let one=blade>0.001 ? [at(s*inner,0),at(s*out,0),at(s*out,r.height),at(s*inner,r.height)]
+    :[at(s*inner,0),at(s*half5,0),at(s*half5,7*k),at(s*out,12*k-line),at(s*out,r.height),at(s*inner,r.height)]
    p.addLines(s>0 ? one:one.reversed());p.closeSubpath() // both the same way round, so that where they overlap is filled
   }
   return p
  }
 }
-/// The blade that takes the place of the mouse where the song can be cut. Its edge is on the cut, its point at the lower end.
-private struct Blade:View{
- static let size=CGSize(width:13,height:50)
- private struct Steel:Shape{func path(in r:CGRect)->Path{var p=Path();p.addLines([CGPoint(x:0,y:r.maxY),CGPoint(x:0,y:4),CGPoint(x:r.maxX,y:0),CGPoint(x:r.maxX,y:r.maxY-12)]);p.closeSubpath();return p}}
+/// The head of the playhead as it turns into a blade, flat like the playhead itself: 0 is the head, 1 the blade.
+/// `x` 0 is the cut and `y` 0 the upper edge of the tape; the slanted end is ground, a white edge on a grey blade.
+private struct Knife:View,Animatable{
+ static let room=CGSize(width:16,height:22),tip:CGFloat=18 // what it needs beside and above that place; how far it reaches down
+ var turned:CGFloat
+ var animatableData:CGFloat{get{turned} set{turned=newValue}}
  var body:some View{
-  ZStack{
-   Steel().fill(LinearGradient(colors:[Color(hex:0xfafcfd),Color(hex:0xb4bdc6),Color(hex:0xe3e8ec),Color(hex:0x8f99a3)],startPoint:.leading,endPoint:.trailing))
-   Path{p in p.addLines([CGPoint(x:0,y:50),CGPoint(x:0,y:4),CGPoint(x:3.2,y:3),CGPoint(x:3.2,y:47)]);p.closeSubpath()}.fill(Color.white.opacity(0.85)) // ground thin
-   Path{p in for y in [14.0,25,36]{p.move(to:CGPoint(x:3.2,y:y+3));p.addLine(to:CGPoint(x:13,y:y-6))}}.stroke(Color(hex:0x55606b).opacity(0.75),lineWidth:0.8) // where it can be snapped off
-   Steel().stroke(Color.black.opacity(0.75),lineWidth:0.8)
-  }.frame(width:Self.size.width,height:Self.size.height)
+  Canvas{ctx,_ in
+   guard turned>0.001 else{return}
+   ctx.translateBy(x:Self.room.width,y:Self.room.height)
+   func at(_ a:(CGFloat,CGFloat),_ b:(CGFloat,CGFloat))->CGPoint{CGPoint(x:a.0+(b.0-a.0)*turned,y:a.1+(b.1-a.1)*turned)}
+   func shape(_ p:[CGPoint])->Path{var o=Path();o.addLines(p);o.closeSubpath();return o}
+   let steel=shape([at((-5,0),(-0.8,-14)),at((5,0),(13,-14)),at((5,7),(13,4.2)),at((0.8,11.2),(0,Self.tip)),at((-0.8,11.2),(-0.8,Self.tip)),at((-5,7),(-0.8,15))])
+   var soft=ctx;soft.addFilter(.shadow(color:.black.opacity(0.7*min(1,turned)),radius:1.5));soft.fill(steel,with:.color(.white))
+   let k=min(1,max(0,turned*1.6-0.6)) // the edge comes when the shape is nearly there
+   guard k>0 else{return}
+   ctx.clip(to:steel)
+   ctx.fill(shape([CGPoint(x:-3,y:-16),CGPoint(x:15,y:-16),CGPoint(x:15,y:-4.4),CGPoint(x:-3,y:14.7)]),with:.color(Color(hex:0xaeb7bf).opacity(k)))
+   var line=Path();line.move(to:CGPoint(x:-3,y:14.7));line.addLine(to:CGPoint(x:15,y:-4.4));ctx.stroke(line,with:.color(Color(hex:0x39424a).opacity(k)),lineWidth:1)
+  }.frame(width:2*Self.room.width,height:Self.room.height+Self.tip+6).allowsHitTesting(false).accessibilityHidden(true)
  }
 }
 /// The place of a cut just made: it opens from above, right behind the point of the blade, and closes again.
@@ -59,8 +70,8 @@ private struct Wound:View,Animatable{
   }.allowsHitTesting(false).accessibilityHidden(true)
  }
 }
-/// The waveform while a song is edited. It is always the whole file and never moves; what is cut away stays where it is, as a
-/// grey clip. In the small window only the two ends can be moved; in full screen the song can be cut and pieces taken out.
+/// The waveform while a song is edited. It is the whole file; what is cut away stays where it is, as a grey clip,
+/// until that is chosen and deleted as well. In the small window only the two ends can be moved; in full screen the song can be cut and pieces taken out.
 struct EditTape:View{
  var start:Double,span:Double
  var expansion:CGFloat
@@ -73,14 +84,13 @@ struct EditTape:View{
  @State private var draft:Cuts?
  @State private var amount=0.0
  @State private var mouse=CGPoint.zero
- @State private var height:CGFloat=8 // of the mouse at the head of the pin, below the upper edge
  // a cut: the point of the blade, the opening behind it, and what of it has been shown to the end
  @State private var stroke:CGFloat=0
  @State private var fall:CGFloat=0
  @State private var part:CGFloat=0
  @State private var landed:UUID?
  @State private var shown:UUID?
- @State private var raised=false // the blade leaves the cut
+ @State private var raised=false // the blade is through and goes back up
  @State private var turn=0
  @Environment(\.accessibilityReduceMotion) private var reduceMotion
  static let tint=Color(hex:0xffd15c)
@@ -89,14 +99,14 @@ struct EditTape:View{
  /// Everything that depends on the size: where the pieces are.
  private struct Plan{
   let cuts:Cuts,whole:Double,w:CGFloat,begin:Double,d:Double,h:CGFloat,top:CGFloat
-  func x(_ t:Double)->CGFloat{(t-begin)*w/d}          // a place on the tape
-  func t(_ x:CGFloat)->Double{begin+x*d/w}
+  func x(_ t:Double)->CGFloat{(cuts.tape(t)-begin)*w/d} // where a moment of the file is
+  func t(_ x:CGFloat)->Double{cuts.file(begin+x*d/w)}
   var spans:[(CGFloat,CGFloat)]{cuts.pieces.map{(x($0.from),x($0.to))}}
   func head(_ t:Double)->CGFloat{x(min(whole,cuts.source(t)))}
   /// What is cut away: before the first piece, between the pieces, after the last.
   var gaps:[(CGFloat,CGFloat,Double)]{
    let p=cuts.pieces,starts=[0]+p.map(\.to),stops=p.map(\.from)+[whole]
-   return zip(starts,stops).map{(x($0),x(max($0,$1)),$1-$0)}
+   return zip(starts,stops).map{(x($0),x(max($0,$1)),cuts.tape($1)-cuts.tape($0))}
   }
  }
  private func plan(_ size:CGSize)->Plan{
@@ -116,7 +126,7 @@ struct EditTape:View{
   func after(_ t:Double,_ f:@escaping()->Void){DispatchQueue.main.asyncAfter(deadline:.now()+t){if p.slashed?.id==id{f()}}}
   after(0){withAnimation(.timingCurve(0.55,0,0.9,0.6,duration:0.16)){stroke=1;fall=1;part=1}}
   after(0.16){landed=id}
-  after(0.24){withAnimation(.easeOut(duration:0.2)){raised=true};withAnimation(.easeOut(duration:0.26)){stroke=0.72};withAnimation(.spring(response:0.34,dampingFraction:0.62)){part=0}}
+  after(0.24){raised=true;withAnimation(.easeInOut(duration:0.24)){stroke=0};withAnimation(.spring(response:0.34,dampingFraction:0.62)){part=0}}
   after(0.72){shown=id;stroke=0;fall=0;part=0;raised=false;over=nil;turn+=1}
  }
  private func canSplit()->Bool{full && grip.map{$0 == .pin || $0 == .blade} != false && p.edit?.split(p.at) != nil}
@@ -143,7 +153,6 @@ struct EditTape:View{
    }
   }
   if let best{return best.1}
-  if full,let i=(0..<last).first(where:{pt.x>gaps[$0+1].0 && pt.x<gaps[$0+1].1}){return .roll(i)}
   return .pin
  }
  /// A mark or the pin that is near enough attracts what is being moved.
@@ -195,6 +204,7 @@ struct EditTape:View{
  private func pick(_ pt:CGPoint,_ q:Plan){
   guard full else{return}
   p.editPick=q.spans.firstIndex{pt.x>=$0.0 && pt.x<$0.1}
+  p.editGap=p.editPick==nil ? q.gaps.firstIndex{$0.1-$0.0>0.3 && pt.x>=$0.0 && pt.x<=$0.1}:nil
  }
  private func done(){grip=nil;draft=nil;amount=0;over=nil}
 
@@ -210,7 +220,7 @@ struct EditTape:View{
      case .edge(_,let side):return .brackets[side]
      case .roll:return .resizeLeftRight
      case .slip:return NSEvent.pressedMouseButtons==0 ? .openHand:.closedHand
-     case .blade:return .unseen // the blade is drawn
+     case .blade:return .unseen // the playhead is the blade
      case .pin:return .arrow
      }
     },turn:turn){origin,pos,ended,_ in act(q,origin,pos,ended)}
@@ -219,7 +229,6 @@ struct EditTape:View{
      switch phase{
      case .active(let pt):
       let at=CGPoint(x:pt.x-Wave.gutter,y:pt.y),g=find(at,q),n=meets(at,q) ? at.x:nil
-      if g == .blade,height != at.y-q.top{height=at.y-q.top}
       if over != g{over=g};if near != n{near=n}
      case .ended:over=nil;near=nil
      }
@@ -228,7 +237,7 @@ struct EditTape:View{
     .help(help(active))
     Group{
      if let i=seam(q.cuts){Wound(x:s[i].1,arms:(Self.arm(s[i]),Self.arm(s[i+1])),tint:Self.tint,fall:fall,part:part).frame(width:q.w,height:q.h).offset(y:q.top)}
-     pin(q,active).opacity(seam(q.cuts) != nil && !raised ? 0:1) // it makes way for the cut
+     pin(q,active).opacity(seam(q.cuts) != nil && !raised ? 0:1) // its line makes way for the cut
      if full{
       ForEach(0..<max(0,s.count-1),id:\.self){i in
        let hot=active == .roll(i)
@@ -247,10 +256,14 @@ struct EditTape:View{
      }
     }.allowsHitTesting(false).accessibilityHidden(true)
     if !p.editMarks.isEmpty{
-     TapeLayer(player:p,marks:p.editMarks,width:q.w,top:q.top,bottom:q.top+q.h,begin:q.begin,span:q.d,cuts:q.cuts).disabled(p.editSaving)
+     TapeLayer(player:p,marks:p.editMarks,width:q.w,top:q.top,bottom:q.top+q.h,begin:q.begin,span:q.d,cuts:q.cuts,aside:expansion>0.5 ? 64:0).disabled(p.editSaving)
     }
-    if expansion>0.5{hidden(q);chosen(q)}
-    bar.frame(width:q.w,alignment:.trailing).offset(x:expansion>0.5 ? 0:-4,y:expansion>0.5 ? q.top+q.h+1:q.top+q.h-27)
+    if expansion>0.5{
+     hidden(q);chosen(q)
+     Text(p.edit==nil ? "":clock(q.cuts.total)).font(.system(size:13,weight:.semibold,design:.monospaced)).foregroundStyle(Self.tint).fixedSize()
+     .frame(width:q.w,alignment:.trailing).offset(y:q.top-20).help("How long the song will be").allowsHitTesting(false)
+    }
+    if expansion<0.5{bar.opacity(Double(1-2*expansion)).frame(width:q.w,alignment:.trailing).offset(x:-4,y:q.top+q.h-27)}
    }.frame(width:q.w,height:box.size.height,alignment:.topLeading).clipShape(Wave.Gutters(width:Wave.gutter))
    .overlay(alignment:.topLeading){blade(q)}
    .onChange(of:armed(q)){turn+=1}
@@ -259,29 +272,24 @@ struct EditTape:View{
   .accessibilityElement(children:.contain).accessibilityLabel("Editing the song")
  }
  private static func arm(_ e:(CGFloat,CGFloat))->CGFloat{min(14,max(4,(e.1-e.0)*0.35))}
- /// It is lifted off the tape where a click cuts, comes down with the click, and is taken away.
+ /// The head of the playhead turns into a blade where a click cuts, comes down with the click, goes back up and is the head again.
+ private func turned(_ q:Plan)->Bool{draft==nil && (armed(q) || (seam(q.cuts) != nil && !raised))}
+ private var turning:Animation?{reduceMotion ? nil:.spring(response:0.26,dampingFraction:0.8)}
  private func blade(_ q:Plan)->some View{
-  let cutting=seam(q.cuts) != nil,on=armed(q) || (cutting && !raised),x=cutting ? q.x(p.slashed!.at):q.head(p.at),rest=grip == .blade ? height+3:height
-  return Blade()
-   .shadow(color:.black.opacity(on ? 0.55:0.9),radius:on ? 5:1,x:on ? 5:1,y:on ? 5:1)
-   .rotationEffect(.degrees(on || reduceMotion ? 0:cutting ? 7:48),anchor:.bottomLeading)
-   .scaleEffect(on || reduceMotion ? 1:0.86,anchor:.bottomLeading)
-   .offset(y:on || cutting || reduceMotion ? 0:9)
-   .opacity(on ? 1:0)
-   .animation(.spring(response:reduceMotion ? 0.1:0.3,dampingFraction:reduceMotion ? 1:0.66),value:on)
-   .offset(x:x,y:q.top+rest+(q.h-rest)*stroke-Blade.size.height)
-   .allowsHitTesting(false).accessibilityHidden(true)
+  let x=seam(q.cuts) != nil ? q.x(p.slashed!.at):q.head(p.at),on=turned(q)
+  return Knife(turned:on ? 1:0).animation(turning,value:on)
+   .offset(x:x-Knife.room.width,y:q.top-Knife.room.height+max(0,q.h-Knife.tip)*stroke)
  }
  /// Always there while it only opens: a view that comes and goes under the mouse ends its hovering.
  @ViewBuilder private func pin(_ q:Plan,_ active:Grip?)->some View{
   let head=q.head(p.at),s=q.spans
   if draft==nil,head >= -0.1,head<=q.w+0.1,let first=s.first,let last=s.last{
-   let lo=max(0,first.0),hi=min(q.w,max(lo+1.6,last.1)),x=min(hi-0.8,max(lo+0.8,head)),open:CGFloat=offers(q) ? (active == .blade ? 2:1):0
+   let lo=max(0,first.0),hi=min(q.w,max(lo+1.6,last.1)),x=min(hi-0.8,max(lo+0.8,head)),on=turned(q),open:CGFloat=offers(q) && !on ? 1:0
    ZStack{
-    Pin(x:x,lo:lo,hi:hi,open:open,gap:true).fill(Color(hex:0x0a0f17).opacity(0.85))
-    Pin(x:x,lo:lo,hi:hi,open:open).fill(.white).shadow(color:.black.opacity(open>0 ? 0.8:0),radius:1.5)
+    Pin(x:x,lo:lo,hi:hi,open:open,gap:true,blade:on ? 1:0).fill(Color(hex:0x0a0f17).opacity(0.85))
+    Pin(x:x,lo:lo,hi:hi,open:open,blade:on ? 1:0).fill(.white).shadow(color:.black.opacity(open>0 ? 0.8:0),radius:1.5)
    }.frame(width:q.w,height:q.h).offset(y:q.top)
-   .animation(reduceMotion ? nil:.spring(response:0.24,dampingFraction:0.74),value:open)
+   .animation(reduceMotion ? nil:.spring(response:0.24,dampingFraction:0.74),value:open).animation(turning,value:on)
   }
  }
  /// How much is cut away, under each grey clip.
@@ -289,57 +297,59 @@ struct EditTape:View{
   let seen=q.gaps.filter{$0.2>=0.05 && $0.1>0 && $0.0<q.w}.map{((max(0,$0.0)+min(q.w,$0.1))/2,$0.2)}
   var kept=[(CGFloat,Double)](),edge:CGFloat = -100
   let basket=basketPlace(q)
-  for o in seen{let x=max(24,o.0);if x-edge>=54,x<q.w-190,basket.map{abs($0-x)>=44} != false{kept.append((x,o.1));edge=x}} // the buttons are at the right
+  for o in seen{let x=min(q.w-20,max(24,o.0));if x-edge>=54,x<=q.w-20,basket.map{abs($0-x)>=44} != false{kept.append((x,o.1));edge=x}}
   return ForEach(Array(kept.enumerated()),id:\.offset){_,o in
    Text(String(format:"−%.1f s",o.1)).font(.system(size:10,weight:.medium,design:.monospaced)).foregroundStyle(ivory.opacity(0.7)).fixedSize()
    .position(x:o.0,y:q.top+q.h+12)
   }.allowsHitTesting(false)
  }
+ /// From where to where the chosen piece or grey part goes.
+ private func choice(_ q:Plan)->(CGFloat,CGFloat)?{
+  guard full,draft==nil else{return nil}
+  if let g=p.editGap{let all=q.gaps;return all.indices.contains(g) ? (all[g].0,all[g].1):nil}
+  guard q.cuts.pieces.count>1,let i=p.editPick,q.cuts.pieces.indices.contains(i) else{return nil}
+  return q.spans[i]
+ }
  private func basketPlace(_ q:Plan)->CGFloat?{
-  guard full,draft==nil,q.cuts.pieces.count>1,let i=p.editPick,q.cuts.pieces.indices.contains(i) else{return nil}
-  let (a,b)=q.spans[i];guard b>0,a<q.w else{return nil}
-  return min(q.w-206,max(16,(max(0,a)+min(q.w,b))/2))
+  guard let (a,b)=choice(q),b>0,a<q.w else{return nil}
+  return min(q.w-16,max(16,(max(0,a)+min(q.w,b))/2))
  }
  /// Under the chosen piece, as under a loop: how far it goes, and the waste basket that takes it out.
  @ViewBuilder private func chosen(_ q:Plan)->some View{
-  if let x=basketPlace(q),let i=p.editPick{
-   let (a,b)=q.spans[i],l=max(0,a)+30,r=min(q.w-180,b-30)
+  if let x=basketPlace(q),let (a,b)=choice(q){
+   let grey=p.editGap != nil,l=max(0,a)+30,r=min(q.w,b)-30,what=grey ? "Take the grey away and close up":"Take this piece out"
    ZStack(alignment:.topLeading){
     Path{t in
      if x-14>l{t.move(to:CGPoint(x:l,y:12));t.addLine(to:CGPoint(x:x-14,y:12))}
      if r>x+14{t.move(to:CGPoint(x:x+14,y:12));t.addLine(to:CGPoint(x:r,y:12))}
     }.stroke(Self.tint.opacity(0.75),style:StrokeStyle(lineWidth:1.2,dash:[4,3])).allowsHitTesting(false)
-    CaptionKey(symbol:"trash.fill",ink:Self.tint,label:"Take this piece out"){p.deletePiece()}.help("Take this piece out  (Delete)").position(x:x,y:10)
+    CaptionKey(symbol:"trash.fill",ink:Self.tint,label:what){p.deletePiece()}.help(what+"  (Delete)").position(x:x,y:10)
    }.frame(width:q.w,height:24).offset(y:q.top+q.h)
   }
  }
+ /// In the small window there is no other place for the keys than on the tape.
  private var bar:some View{
-  HStack(spacing:9){
-   if p.editSaving{ProgressView().controlSize(.small);Text("Writing the file…").foregroundStyle(ivory)
-    Button("Cancel"){Edit.stop()}.foregroundStyle(ivory).help("Stop writing; the song stays as it was")}
+  HStack(spacing:13){
+   if p.editSaving{EditWriting()}
    else{
-    if expansion>0.5{
-     Text(clock((draft ?? p.edit)?.total ?? 0)).monospacedDigit().foregroundStyle(Self.tint).fixedSize().help("How long the song will be")
-    }
-    if expansion<=0.5{ // in full screen there is a key for it
-     Button{p.addMark()}label:{Image(systemName:"bookmark").frame(width:18,height:18).contentShape(Rectangle())}.foregroundStyle(ivory).help("Mark this place  (B)").accessibilityLabel("Mark this place")
-    }
+    Button{p.addMark()}label:{Image(systemName:"bookmark").frame(width:18,height:18).contentShape(Rectangle())}.foregroundStyle(ivory).help("Mark this place  (B)").accessibilityLabel("Mark this place")
     Button{p.undoEdit()}label:{Image(systemName:"arrow.uturn.backward").frame(width:18,height:18).contentShape(Rectangle())}
     .foregroundStyle(ivory.opacity(p.editPast.isEmpty ? 0.3:1)).disabled(p.editPast.isEmpty).help("Undo  (⌘Z)").accessibilityLabel("Undo")
+    Button("Reset"){p.resetEdit()}.foregroundStyle(ivory.opacity(p.canReset ? 1:0.3)).disabled(!p.canReset).help("Back to the whole song, before any cut")
     Button("Cancel"){p.cancelEdit()}.foregroundStyle(ivory).help("Leave the song as it was  (Esc)")
     Button{p.askEdit()}label:{Text("Done").foregroundStyle(.black.opacity(0.85)).padding(.horizontal,11).frame(height:18).background(Self.tint,in:RoundedRectangle(cornerRadius:4)).contentShape(Rectangle())}
    }
   }.buttonStyle(.plain).font(.system(size:11,weight:.semibold)).padding(.horizontal,8).frame(height:24)
   .background(.black.opacity(0.86),in:RoundedRectangle(cornerRadius:6)).fixedSize()
  }
- private func clock(_ t:Double)->String{let v=Int((t*10).rounded());return String(format:"%d:%02d.%d",v/600,(v/10)%60,v%10)}
+ private func clock(_ t:Double)->String{guard t.isFinite else{return ""};let v=Int((t*10).rounded());return String(format:"%d:%02d.%d",v/600,(v/10)%60,v%10)}
  private func help(_ g:Grip?)->String{
   switch g{
   case .edge(_,let side):return side==0 ? "Drag to change where this begins":"Drag to change where this ends"
   case .roll:return "Drag to move the cut: one piece gets longer, the other shorter"
   case .slip:return "Drag to move the piece along the song"
   case .blade:return "Cut here  (S)"
-  default:return full ? "Click to move the playhead and choose a piece · Hold T and drag to move a piece along the song":"Drag the edges to where the song should begin and end"
+  default:return full ? "Click to move the playhead and choose a piece or a grey part · Hold T and drag to move a piece along the song":"Drag the edges to where the song should begin and end"
   }
  }
  /// What is cut away: a piece of blank material in the place of the sound.
@@ -359,7 +369,10 @@ struct EditTape:View{
    let on=full && pick==i,box=Path(CGRect(x:e.0,y:0,width:max(0,e.1-e.0),height:h))
    ctx.fill(box,with:.color(on ? Self.tint.opacity(0.15):ink.opacity(0.055)))
   }
-  for g in q.gaps where g.1-g.0>0.3 && g.1>0 && g.0<w{slug(ctx,CGRect(x:g.0,y:0,width:g.1-g.0,height:h))}
+  for (i,g) in q.gaps.enumerated() where g.1-g.0>0.3 && g.1>0 && g.0<w{
+   let box=CGRect(x:g.0,y:0,width:g.1-g.0,height:h);slug(ctx,box)
+   if full,p.editGap==i{ctx.fill(Path(box),with:.color(Self.tint.opacity(0.2)));ctx.stroke(Path(box.insetBy(dx:0.75,dy:0.75)),with:.color(Self.tint),lineWidth:1.5)}
+  }
   // the sound: what is played, what is chosen, what is cut away
   let bars=Int(w*1.5),n=p.peaks.count,head=q.head(p.at)
   var played=Path(),rest=Path(),chosen=Path()
@@ -391,5 +404,35 @@ struct EditTape:View{
     ctx.fill(corners,with:.color(color))
    }
   }
+ }
+}
+
+private struct EditWriting:View{
+ var body:some View{
+  ProgressView().controlSize(.small);Text("Writing the file…").foregroundStyle(ivory).fixedSize()
+  Button("Cancel"){Edit.stop()}.foregroundStyle(ivory).help("Stop writing; the song stays as it was")
+ }
+}
+/// In full screen the keys of the edit stand where the loop is otherwise.
+struct EditKeys:View{
+ @ObservedObject var p:Player
+ private func line()->some View{Rectangle().fill(ivory.opacity(0.22)).frame(width:1,height:19)}
+ private func key(_ title:String,_ on:Bool=true,_ act:@escaping()->Void)->some View{
+  Button(action:act){Text(title).tracking(1.2).padding(.horizontal,14).frame(height:36).contentShape(Rectangle())}.foregroundStyle(ivory.opacity(on ? 1:0.32)).disabled(!on)
+ }
+ var body:some View{
+  HStack(spacing:0){
+   if p.editSaving{HStack(spacing:12){EditWriting()}.padding(.horizontal,14).frame(height:36)}
+   else{
+    Button{p.undoEdit()}label:{Image(systemName:"arrow.uturn.backward").font(.system(size:14,weight:.semibold)).frame(width:46,height:36).contentShape(Rectangle())}
+    .foregroundStyle(ivory.opacity(p.editPast.isEmpty ? 0.32:1)).disabled(p.editPast.isEmpty).help("Undo  (⌘Z)").accessibilityLabel("Undo")
+    line()
+    key("RESET",p.canReset){p.resetEdit()}.help("Back to the whole song, before any cut").accessibilityLabel("Reset")
+    line()
+    key("CANCEL"){p.cancelEdit()}.help("Leave the song as it was  (Esc)").accessibilityLabel("Cancel")
+    Button{p.askEdit()}label:{Text("DONE").tracking(1.2).foregroundStyle(.black.opacity(0.85)).padding(.horizontal,18).frame(height:28).background(EditTape.tint,in:RoundedRectangle(cornerRadius:4)).padding(4).contentShape(Rectangle())}
+    .accessibilityLabel("Done")
+   }
+  }.buttonStyle(.plain).fixedSize()
  }
 }

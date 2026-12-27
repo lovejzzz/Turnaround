@@ -10,6 +10,8 @@ struct Piece:Equatable{
 /// The pieces that make up a song, one after the other: tells where in the file a moment of the song is, and back.
 struct Cuts:Equatable{
  var pieces:[Piece]
+ /// Parts of the file that are cut away and that the tape does not even show as grey any more. No piece reaches into them.
+ var closed=[Piece]()
  static let all=Cuts(pieces:[Piece(from:0,to:.infinity)])
  var total:Double{pieces.reduce(0){$0+$1.length}}
  /// Moments before the beginning and after the end count on from there.
@@ -30,15 +32,26 @@ struct Cuts:Equatable{
   for p in pieces{if p.from>s{return before};before+=p.length}
   return before
  }
+ // MARK: the tape: the file without what is closed up
+ func tape(_ s:Double)->Double{s-closed.reduce(0){$0+min($1.length,max(0,s-$1.from))}}
+ func file(_ t:Double)->Double{closed.sorted{$0.from<$1.from}.reduce(t){$0>=$1.from ? $0+$1.length:$0}}
+ /// What is cut away before piece i, or after the last one.
+ func gap(_ i:Int,_ whole:Double)->Piece{Piece(from:i>0 ? pieces[i-1].to:0,to:i<pieces.count ? pieces[i].from:whole)}
+ /// Takes the grey away before piece i, so that what is left closes up.
+ func close(_ i:Int,_ whole:Double)->Cuts{
+  var c=self;let g=gap(i,whole)
+  c.closed.removeAll{$0.from>=g.from-0.0005 && $0.to<=g.to+0.0005};c.closed.append(g)
+  return c
+ }
  // MARK: changing them
  /// Moves one edge of a piece. What was cut away can be brought back up to where the next piece begins.
  func edge(_ i:Int,_ side:Int,_ d:Double,_ whole:Double)->Cuts{
   var c=self;let p=pieces[i]
   if side==0{
-   let floor=i>0 && pieces[i-1].to<=p.from+0.0005 ? pieces[i-1].to:0
+   let floor=max(i>0 && pieces[i-1].to<=p.from+0.0005 ? pieces[i-1].to:0,closed.map(\.to).filter{$0<=p.from+0.0005}.max() ?? 0)
    c.pieces[i].from=max(min(floor,p.from),min(p.to-Piece.least,p.from+d))
   }else{
-   let roof=i<pieces.count-1 && pieces[i+1].from>=p.to-0.0005 ? pieces[i+1].from:whole
+   let roof=min(i<pieces.count-1 && pieces[i+1].from>=p.to-0.0005 ? pieces[i+1].from:whole,closed.map(\.from).filter{$0>=p.to-0.0005}.min() ?? whole)
    c.pieces[i].to=min(max(roof,p.to),max(p.from+Piece.least,p.to+d))
   }
   return c
@@ -48,11 +61,14 @@ struct Cuts:Equatable{
   var c=self;let a=pieces[i],b=pieces[i+1]
   let d=max(max(a.from+Piece.least-a.to,-b.from),min(min(b.to-Piece.least-b.from,whole-a.to),d))
   c.pieces[i].to+=d;c.pieces[i+1].from+=d
+  for k in closed.indices where closed[k].from>=a.to-0.0005 && closed[k].to<=b.from+0.0005{c.closed[k].from+=d;c.closed[k].to+=d}
   return c
  }
  /// The piece keeps its length and moves along the file by d, as far as its neighbours let it.
  func slip(_ i:Int,_ d:Double,_ whole:Double)->Cuts{
-  var c=self;let p=pieces[i],lo=i>0 ? min(pieces[i-1].to,p.from):0,hi=i<pieces.count-1 ? max(pieces[i+1].from,p.to):max(whole,p.to)
+  var c=self;let p=pieces[i]
+  let lo=max(i>0 ? min(pieces[i-1].to,p.from):0,min(p.from,closed.map(\.to).filter{$0<=p.from+0.0005}.max() ?? 0))
+  let hi=min(i<pieces.count-1 ? max(pieces[i+1].from,p.to):max(whole,p.to),max(p.to,closed.map(\.from).filter{$0>=p.to-0.0005}.min() ?? .infinity))
   let d=max(lo-p.from,min(hi-p.to,d))
   c.pieces[i]=Piece(from:p.from+d,to:p.to+d)
   return c
@@ -293,17 +309,17 @@ extension Player{
   guard !editSaving else{return}
   loadFile(url.standardizedFileURL.resolvingSymlinksInPath(),autoplay:false,recent:recent,whole:true)
  }
- /// The length of the picture of the tape: while editing it is the whole file, and nothing on it moves.
- var axis:Double{edit == nil ? duration:editWhole}
+ /// The length of the picture of the tape: while editing it is the whole file, but for the grey that was taken away.
+ var axis:Double{edit.map{$0.tape(editWhole)} ?? duration}
  /// Where on it the pin is.
- var pin:Double{axis>0 ? min(axis,edit?.source(at) ?? at)/axis:0}
+ var pin:Double{axis>0 ? min(axis,edit.map{$0.tape($0.source(at))} ?? at)/axis:0}
  var fullEdit:Bool{edit != nil && studio && !editSaving}
  func change(_ new:Cuts,record:Bool=true,listen join:Int?=nil,pin place:Double?=nil){
   guard let old=edit else{return}
   if isPlaying{tick()}
   let s=old.source(at)
   if record,new != old{editPast.append(EditStep(cuts:old,marks:editMarks));if editPast.count>200{editPast.removeFirst()}}
-  halt();edit=new;duration=new.total
+  halt();edit=new;duration=new.total;editGap=nil
   if let n=editPick,n>=new.pieces.count{editPick=nil}
   if let join{
    let t=new.pieces[..<join].reduce(0){$0+$1.length}
@@ -315,7 +331,9 @@ extension Player{
   let t=at,run=isPlaying
   slashed=Slash(at:c.source(t));editPick=i+1;change(new,pin:t);if run{begin()}
  }
+ /// The chosen piece turns grey; a grey part that is chosen goes away altogether.
  func deletePiece(){
+  if fullEdit,let c=edit,let g=editGap,g<=c.pieces.count{change(c.close(g,editWhole),pin:at);return}
   guard fullEdit,let c=edit,let i=editPick,c.pieces.count>1,c.pieces.indices.contains(i) else{return}
   var new=c;new.pieces.remove(at:i);editPick=nil
   change(new,pin:new.pieces[..<min(i,new.pieces.count)].reduce(0){$0+$1.length})
@@ -325,6 +343,12 @@ extension Player{
   if last.marks != editMarks{editMarks=last.marks;Edit.keep(file,editMarks)}
   if last.cuts != edit{editPick=nil;change(last.cuts,record:false)}
  }
+ /// The whole song again, as before it was ever cut. It can be undone like everything else; marks stay.
+ func resetEdit(){
+  guard edit != nil,!editSaving,canReset else{return}
+  editPick=nil;change(Cuts(pieces:[Piece(from:0,to:editWhole)]))
+ }
+ var canReset:Bool{edit.map{$0.pieces.count>1 || !$0.closed.isEmpty} == true || !editsNothing}
  private var editsNothing:Bool{edit.map{c in c.pieces.count==1 && c.pieces[0].from<0.02 && c.pieces[0].to>editWhole-0.02} ?? true}
  /// Splits with nothing taken out between them are no cuts.
  private static func joined(_ c:Cuts)->Cuts{
