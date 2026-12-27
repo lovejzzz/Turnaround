@@ -15,18 +15,20 @@ private final class Wanted:@unchecked Sendable{
 }
 class Player: ObservableObject {
  @Published var marks=[TapeMark]()
- @Published var edit:Cuts?{didSet{if edit==nil{editPast=[];editPick=nil;editGap=nil;slashed=nil;slipping=false;editMarks=[]}}} // the whole file is on, with the pieces of the song
+ @Published var edit:Cuts?{didSet{if edit==nil{editPast=[];editPick=nil;editGap=nil;slashed=nil;slipping=false;blading=false;editMarks=[]}}} // the whole file is on, with the pieces of the song
  @Published var editPast=[EditStep]() // what Undo goes back to
  @Published var editPick:Int?{didSet{if editPick != nil{editGap=nil}}}
  @Published var editGap:Int? // a grey part instead: the one before this piece
  @Published var slipping=false // T is held
+ @Published var blading=false // B: the mouse is a blade and cuts where it clicks
  @Published var slashed:Slash? // the cut that was made last
  @Published var editMarks=[TapeMark]() // all marks, at their places in the file
  var editWhole=0.0
  @Published var editAsking=false
+ @Published var closeGaps=true // whether the finished song goes on without what was cut out of it
  @Published var editSaving=false
  @Published var editProblem=""
- private var cuts:Cuts? // the pieces of the file that make up what is loaded
+ private(set) var cuts:Cuts? // the pieces of the file that make up what is loaded
  @Published var file:URL?
  @Published var image:NSImage?
  @Published var problem=""
@@ -368,7 +370,7 @@ class Player: ObservableObject {
  let now=ProcessInfo.processInfo.systemUptime
  let elapsed=max(0.003,now-turnTime);turnTime=now
  if !ended,abs(seconds)>0.0001,now-grainTime>=0.043,engine.isRunning,let reader=scratchReader,
- let buffer=Self.grain(reader,at:edit?.source(at) ?? at,velocity:seconds/elapsed){
+ !quiet,let buffer=Self.grain(reader,at:edit?.file(at) ?? at,velocity:seconds/elapsed){
  grainTime=now;node.scheduleBuffer(buffer,at:nil,options:.interrupts)
  if !node.isPlaying{node.play()}
  }
@@ -442,7 +444,7 @@ class Player: ObservableObject {
  anchor=start
  let id=generation,hz=f.processingFormat.sampleRate
  if let edit{ // straight from the file, piece by piece
- let steps=edit.steps(f,from:AVAudioFramePosition((start*hz).rounded()))
+ let steps=edit.steps(f,from:AVAudioFramePosition((start*hz).rounded()),tape:editWhole)
  for (i,step) in steps.enumerated(){
  let done:AVAudioPlayerNodeCompletionHandler?=i<steps.count-1 ? nil:{[weak self] _ in DispatchQueue.main.async{
  guard let self,id==self.generation else{return}
@@ -495,7 +497,7 @@ class Player: ObservableObject {
  return max(0,min(duration,t))
  }
  private func filmed(_ s:Double)->Double{inFile(later(s))}
- private func inFile(_ t:Double)->Double{(edit ?? cuts)?.source(t) ?? t}
+ private func inFile(_ t:Double)->Double{edit?.file(t) ?? cuts?.source(t) ?? t}
  private var sounding:Bool{isPlaying && !holding && scratchPhase==nil && (live != nil || onNode)}
  /// Called whenever the pin moves or playing begins or ends.
  private func follow(){
@@ -618,7 +620,7 @@ class Player: ObservableObject {
  private static func traceID(_ url:URL,_ cuts:Cuts?=nil)->NSString{
  let info=try? url.resourceValues(forKeys:[.fileSizeKey,.contentModificationDateKey])
  let size=info?.fileSize ?? 0,date=info?.contentModificationDate?.timeIntervalSince1970 ?? 0
- return "\(url.path)#\(size)#\(date)#\(cuts.map{$0.pieces.map{"\($0.from)-\($0.to)"}.joined(separator:",")} ?? "")" as NSString
+ return "\(url.path)#\(size)#\(date)#\(cuts.map{$0.pieces.map{"\($0.from)-\($0.to)"+($0.still ? "s":"")}.joined(separator:",")} ?? "")" as NSString
  }
  static func warm(_ urls:[URL]){
  prep.async{
@@ -767,10 +769,11 @@ class Player: ObservableObject {
  if let stereo=AVAudioFormat(standardFormatWithSampleRate:f.processingFormat.sampleRate,channels:2){for v in self.voices{self.engine.connect(v.node,to:self.engine.mainMixerNode,format:stereo)}}
  if whole{
  let long=self.duration,had=Edit.of(url)
- var c=had ?? Cuts(pieces:[Piece(from:0,to:long)])
+ var c=had?.opened() ?? Cuts(pieces:[Piece(from:0,to:long)])
+ self.closeGaps=had?.hasGaps != true
  c.pieces=c.pieces.map{Piece(from:min($0.from,long),to:min($0.to,long))}.filter{$0.length>=Piece.least}
  if c.pieces.isEmpty{c.pieces=[Piece(from:0,to:long)]}
- self.rate(100);self.editWhole=long;self.editMarks=Edit.marks(url,had ?? .all);self.edit=c;self.duration=c.total;self.at=0
+ self.rate(100);self.editWhole=long;self.editMarks=Edit.marks(url,had ?? .all);self.edit=c;self.duration=c.tape(long);self.at=c.tape(c.pieces[0].from)
  }else{self.recall(fromStart:fromStart)}
  self.replayPoint=self.at
  if autoplay{self.begin()}else{self.readyFine()}
@@ -1144,7 +1147,7 @@ struct Deck:View {
  Button{player.addMark()}label:{
  HStack(spacing:7){Image(systemName:"bookmark");Text("MARK").tracking(1.2)}
  .foregroundStyle(ivory).padding(.horizontal,10).frame(height:36).contentShape(Rectangle())
- }.buttonStyle(.plain).help("Mark this place  (B)").accessibilityLabel("Mark this place").disabled(player.duration==0 || player.editSaving).opacity(player.editSaving ? 0.4:1)
+ }.buttonStyle(.plain).help(player.fullEdit ? "Mark this place  (M)":"Mark this place  (B)").accessibilityLabel("Mark this place").disabled(player.duration==0 || player.editSaving).opacity(player.editSaving ? 0.4:1)
  .glassPanel().part("mark").padding(.leading,6)
  Spacer()
  if player.edit != nil{EditKeys(p:player).glassPanel().part("loop")}else{
@@ -1333,10 +1336,10 @@ extension Player{
  if marks.isEmpty{UserDefaults.standard.removeObject(forKey:markKey)}
  else if let data=try? JSONEncoder().encode(marks){UserDefaults.standard.set(data,forKey:markKey)}
  }
- /// While editing, the marks at the places their sound has now.
+ /// While editing, the marks at their places on the tape.
  func shownMarks(_ cuts:Cuts?)->[TapeMark]{
  guard let cuts else{return marks}
- return editMarks.compactMap{m in cuts.song(m.time).map{var m=m;m.time=$0;return m}}
+ return editMarks.filter{!cuts.shut($0.time)}.map{var m=$0;m.time=cuts.tape(m.time);return m}
  }
  /// The marks are the same ones as outside of editing: a change counts at once, whatever becomes of the edit.
  private func changeMarks(naming id:UUID?=nil,_ change:(inout [TapeMark])->Void){
@@ -1347,7 +1350,7 @@ extension Player{
  func addMark(){
  if let edit{
  guard duration>0,!shownMarks(edit).contains(where:{abs($0.time-at)<0.02}) else{return}
- let used=Set(editMarks.map{$0.index}),index=(0...editMarks.count).first{!used.contains($0)} ?? editMarks.count,m=TapeMark(id:UUID(),time:edit.source(at),index:index)
+ let used=Set(editMarks.map{$0.index}),index=(0...editMarks.count).first{!used.contains($0)} ?? editMarks.count,m=TapeMark(id:UUID(),time:edit.file(at),index:index)
  changeMarks{$0.append(m)};return
  }
  guard file != nil,duration>0,!marks.contains(where:{abs($0.time-at)<0.02}) else{return}
@@ -1451,7 +1454,7 @@ struct TapeLayer:View{
  /// the exact place. If there is no room for all of them they get narrower.
  private func along(_ s:Double)->Double{cuts?.tape(s) ?? s}
  private var placements:[Placement]{
- let on=marks.filter{m in cuts?.closed.contains{m.time>$0.from+0.0005 && m.time<$0.to-0.0005} != true}.sorted{$0.time<$1.time}.map{($0,((along($0.time)-begin)*width/span))}.filter{$0.1 >= -0.01 && $0.1<=width+0.01}
+ let on=marks.filter{cuts?.shut($0.time) != true}.sorted{$0.time<$1.time}.map{($0,((along($0.time)-begin)*width/span))}.filter{$0.1 >= -0.01 && $0.1<=width+0.01}
  guard !on.isEmpty else{return []}
  let n=Double(on.count),room=Double(width-aside)-2
  var wide=on.map{breadth($0.0)},most=wide.max()!,gap=2.0
@@ -1521,7 +1524,7 @@ struct TapeLayer:View{
  if abs(dx)>2{player.reviseMark(m.id,to:cuts.map{$0.file($0.tape(m.time)+dx*span/width)} ?? m.time+dx*span/width)}
  else if clicks>=2{soon?.cancel();soon=nil;doomed=m;asking=true}
  else{
- player.seek(cuts?.near(m.time) ?? m.time);soon?.cancel()
+ player.seek(cuts?.tape(m.time) ?? m.time);soon?.cancel()
  let work=DispatchWorkItem{if let now=(player.edit==nil ? player.marks:player.editMarks).first(where:{$0.id==m.id}),!asking{write(now)}} // unless a second click follows
  soon=work;DispatchQueue.main.asyncAfter(deadline:.now()+min(0.5,NSEvent.doubleClickInterval),execute:work)
  }

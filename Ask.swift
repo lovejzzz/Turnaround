@@ -12,6 +12,32 @@ struct Ask:Identifiable{
  let id=UUID()
  let title:String,note:String
  let answers:[Answer],cancel:Bool
+ /// Something to choose along with the answer; the words under it say what that means.
+ struct Check{let title:String,on:String,off:String,value:Binding<Bool>}
+ var check:Check?=nil
+}
+private struct AskCheck:View{
+ let check:Ask.Check
+ @State private var on:Bool
+ @Environment(\.caseID) private var skin
+ @Environment(\.accessibilityReduceMotion) private var reduced
+ init(_ check:Ask.Check){self.check=check;_on=State(initialValue:check.value.wrappedValue)}
+ var body:some View{
+  Button{on.toggle();check.value.wrappedValue=on}label:{
+   HStack(spacing:10){
+    Image(systemName:"checkmark").font(.system(size:11,weight:.heavy)).foregroundStyle(CaseStyle(skin).glow).opacity(on ? 1:0)
+     .frame(width:20,height:20).glassPanel()
+    VStack(alignment:.leading,spacing:1){
+     Text(check.title).font(.system(size:13,weight:.bold))
+     ZStack(alignment:.leading){ // both, so that nothing moves
+      Text(check.on).opacity(on ? 1:0);Text(check.off).opacity(on ? 0:1)
+     }.font(.system(size:11,weight:.medium)).lineLimit(1)
+    }.engraved()
+    Spacer(minLength:0)
+   }.contentShape(Rectangle()).animation(reduced ? nil:.easeInOut(duration:0.14),value:on)
+  }.buttonStyle(.plain).padding(.horizontal,4).padding(.top,1).padding(.bottom,2)
+  .accessibilityElement(children:.ignore).accessibilityLabel(check.title).accessibilityValue(on ? "On, "+check.on:"Off, "+check.off).accessibilityAddTraits(.isToggle).accessibilityAction{on.toggle();check.value.wrappedValue=on}
+ }
 }
 private struct AskKey:ButtonStyle{
  var ink:Color
@@ -43,6 +69,7 @@ private struct AskSheet:View{
    }.engraved().multilineTextAlignment(.center).fixedSize(horizontal:false,vertical:true).padding(.horizontal,6).padding(.top,4)
    if ask.answers.count==1,ask.cancel{HStack(spacing:10){cancel;key(ask.answers[0])}}
    else{VStack(spacing:9){ForEach(ask.answers){key($0)};if ask.cancel{cancel}}}
+   if let check=ask.check{AskCheck(check)}
   }
   .padding(16).frame(width:300).background(Plate(bottom:6)).padding(8).background(Color(hex:0x191715))
   .environment(\.colorScheme,.dark)
@@ -63,8 +90,115 @@ private struct Asking:ViewModifier{
  }
 }
 extension View{
- func ask(_ shown:Binding<Bool>,_ title:String,note:String="",cancel:Bool=true,_ answers:[Ask.Answer])->some View{
-  modifier(Asking(shown:shown){Ask(title:title,note:note,answers:answers,cancel:cancel)})
+ func ask(_ shown:Binding<Bool>,_ title:String,note:String="",cancel:Bool=true,_ answers:[Ask.Answer],check:Ask.Check?=nil)->some View{
+  modifier(Asking(shown:shown){Ask(title:title,note:note,answers:answers,cancel:cancel,check:check)})
  }
  func tell(_ shown:Binding<Bool>,_ title:String,note:String="")->some View{ask(shown,title,note:note,cancel:false,[.init(title:"OK",kind:.main)])}
+}
+
+// MARK: the choices at the mouse, after a right-click
+
+struct Deed:Identifiable{
+ let title:String,icon:String
+ var grave=false,apart=false // apart: a line above it
+ let act:()->Void
+ var id:String{title}
+}
+private final class Pick:ObservableObject{@Published var at:Int?}
+private struct ChoiceList:View{
+ let all:[Deed],take:(Deed)->Void
+ @ObservedObject var pick:Pick
+ @Environment(\.caseID) private var skin
+ var body:some View{
+  let style=CaseStyle(skin)
+  VStack(spacing:2){
+   ForEach(all.indices,id:\.self){i in
+    let c=all[i],on=pick.at==i,ink=c.grave ? Color(hex:0xff7a66):style.text
+    if c.apart{Rectangle().fill(style.text.opacity(0.16)).frame(height:1).padding(.horizontal,6).padding(.vertical,2)}
+    Button{take(c)}label:{
+     HStack(spacing:9){
+      Image(systemName:c.icon).font(.system(size:12,weight:.semibold)).frame(width:18)
+      Text(c.title).font(.system(size:13,weight:.semibold)).lineLimit(1)
+      Spacer(minLength:14)
+     }.foregroundStyle(ink).padding(.horizontal,8).frame(height:32)
+     .background(ink.opacity(on ? 0.17:0),in:RoundedRectangle(cornerRadius:3)).contentShape(Rectangle())
+    }.buttonStyle(.plain).onHover{if $0{pick.at=i}else if pick.at==i{pick.at=nil}}
+   }
+  }.padding(4).glassPanel().padding(9).fixedSize().background(Plate(bottom:6)).padding(10)
+  .environment(\.colorScheme,.dark)
+ }
+}
+/// A small window of its own, so that it can reach over the edge of the app's.
+final class ChoicePanel:NSPanel{
+ private(set) static var open:ChoicePanel?
+ private var monitor:Any?,gone:NSObjectProtocol?,done:()->Void={}
+ private let pick=Pick()
+ override var canBecomeKey:Bool{true}
+ static func show(_ all:[Deed],at point:NSPoint,over window:NSWindow,skin:Int,done:@escaping()->Void){
+  open?.shut()
+  let p=ChoicePanel(contentRect:.zero,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
+  p.isOpaque=false;p.backgroundColor = .clear;p.hasShadow=false;p.isReleasedWhenClosed=false;p.done=done
+  p.collectionBehavior=[.fullScreenAuxiliary,.transient]
+  let take={[weak p,weak window](c:Deed) in p?.shut();window?.makeKeyAndOrderFront(nil);c.act()}
+  let host=NSHostingView(rootView:ChoiceList(all:all,take:take,pick:p.pick).environment(\.caseID,skin))
+  p.contentView=host;let size=host.fittingSize
+  // its corner is at the mouse, unless the screen ends there
+  let room=(window.screen ?? NSScreen.main)?.visibleFrame ?? window.frame
+  let x=min(point.x-10,room.maxX-size.width),y=max(point.y+10-size.height,room.minY)
+  p.setFrame(NSRect(x:max(room.minX,x),y:y,width:size.width,height:size.height),display:true)
+  window.addChildWindow(p,ordered:.above);open=p;p.makeKeyAndOrderFront(nil)
+  p.monitor=NSEvent.addLocalMonitorForEvents(matching:[.leftMouseDown,.rightMouseDown,.otherMouseDown,.scrollWheel,.keyDown]){[weak p] e in
+   guard let p else{return e}
+   if e.type != .keyDown{
+    if e.window===p{return e}
+    p.shut();return e.type == .leftMouseDown ? nil:e // a click beside it only closes it
+   }
+   switch e.keyCode{
+   case 125:p.pick.at=p.pick.at.map{($0+1)%all.count} ?? 0
+   case 126:p.pick.at=p.pick.at.map{($0+all.count-1)%all.count} ?? all.count-1
+   case 36,76,49:if let i=p.pick.at{take(all[i])}
+   case 53:p.shut()
+   default:if !e.modifierFlags.intersection([.command,.control]).isEmpty{p.shut();return e}
+   }
+   return nil
+  }
+  p.gone=NotificationCenter.default.addObserver(forName:NSWindow.didResignKeyNotification,object:p,queue:.main){[weak p] _ in p?.shut()}
+ }
+ func shut(){
+  guard Self.open===self else{return}
+  Self.open=nil
+  if let monitor{NSEvent.removeMonitor(monitor)};if let gone{NotificationCenter.default.removeObserver(gone)}
+  let back=parent;back?.removeChildWindow(self);orderOut(nil);if NSApp.isActive{back?.makeKey()}
+  done()
+ }
+}
+/// Takes only right-clicks (and clicks with ⌃); everything else goes to what is below.
+private struct RightClick:NSViewRepresentable{
+ let act:(NSPoint,NSWindow)->Void
+ final class Area:NSView{
+  var act:(NSPoint,NSWindow)->Void={_,_ in}
+  override func hitTest(_ point:NSPoint)->NSView?{
+   guard let e=NSApp.currentEvent,e.type == .rightMouseDown || e.type == .leftMouseDown && e.modifierFlags.contains(.control) else{return nil}
+   return super.hitTest(point)
+  }
+  override func acceptsFirstMouse(for event:NSEvent?)->Bool{true}
+  private func ask(_ e:NSEvent){if let window{act(window.convertPoint(toScreen:e.locationInWindow),window)}}
+  override func rightMouseDown(with e:NSEvent){ask(e)}
+  override func mouseDown(with e:NSEvent){ask(e)}
+ }
+ func makeNSView(context:Context)->Area{let v=Area();v.act=act;return v}
+ func updateNSView(_ v:Area,context:Context){v.act=act}
+}
+private struct Choices:ViewModifier{
+ let all:[Deed]
+ @State private var open=false
+ @Environment(\.caseID) private var skin
+ func body(content:Content)->some View{
+  content.background(RoundedRectangle(cornerRadius:4).fill(CaseStyle(skin).text.opacity(open ? 0.1:0)))
+  .overlay{if !all.isEmpty{RightClick{at,window in open=true;ChoicePanel.show(all,at:at,over:window,skin:skin){open=false}}.accessibilityHidden(true)}}
+  .accessibilityActions{ForEach(all){c in Button(c.title,action:c.act)}}
+ }
+}
+extension View{
+ func choices(_ all:[Deed])->some View{modifier(Choices(all:all))}
 }

@@ -3,6 +3,13 @@ import SwiftUI
 struct Release{let version,date:String,notes:[String]}
 /// What each version brought, newest first. build.sh stops when the version it builds is missing here.
 let releases:[Release]=[
+ Release(version:"1.70",date:"Dec 27, 2026",notes:[
+  "In full screen every song in the library has a pair of scissors to edit it, and a waste basket to remove or delete it.",
+  "Press B while you edit: the mouse becomes a blade and cuts wherever you click. B or Esc brings the arrow back. Marks have the key M there.",
+  "While you edit, the grey parts are played too, as silence, so the playhead goes through the song just as you see it. The finished song goes on without them, or untick “Close gaps” when you press Done to keep them as silence.",
+  "The [ and ] of a piece are easier to take hold of. The arrows in the grey are gone.",
+  "The playhead turns into the blade in one smooth movement.",
+  "In the small window, the menu you get with a right-click on a song has the look of the app."]),
  Release(version:"1.69",date:"Dec 26, 2026",notes:[
   "Edit a song in full screen: right-click it in the library, cut it at the playhead (S) and take pieces out (Delete). Marks work there too, and everything can be undone.",
   "What you cut away turns grey and stays where it is. Drag the [ or ] of a piece to change it, or the arrows to move the cut. Click a grey part and press Delete to close it up.",

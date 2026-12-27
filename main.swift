@@ -1122,6 +1122,7 @@ class Delegate:NSObject,NSApplicationDelegate {
  switch event.keyCode{
  case 123:p.seek(p.at-step)
  case 124:p.seek(p.at+step)
+ case 53 where p.fullEdit && p.blading:p.blading=false
  case 53 where p.edit != nil:p.cancelEdit()
  case 51 where p.fullEdit,117 where p.fullEdit:p.deletePiece()
  default:
@@ -1132,7 +1133,8 @@ class Delegate:NSObject,NSApplicationDelegate {
  case ".",">","。","》":if p.studio{p.nudge(true,fine:event.modifierFlags.contains(.shift))}
  case "s" where p.fullEdit:if !event.isARepeat{p.splitEdit()}
  case "t" where p.fullEdit:if !event.isARepeat{self.slipDown=ProcessInfo.processInfo.systemUptime;self.slipWas=p.slipping;p.slipping=true}
- case "b":if !event.isARepeat{p.addMark()}
+ case "b" where p.fullEdit:if !event.isARepeat{p.blading.toggle()}
+ case "b","m":if !event.isARepeat{p.addMark()}
  case "r":if !event.isARepeat{p.replay()}
  case "l":if !event.isARepeat{p.toggleLoop()}
  default:return event

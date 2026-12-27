@@ -118,6 +118,32 @@ extension Job{
  return{$0?.resolvingSymlinksInPath().path==path}
  }
 }
+/// Scissors, points up.
+struct Scissors:View{
+ let ink:Color
+ var body:some View{
+  Canvas{c,s in
+   var c=c;c.scaleBy(x:s.width/18,y:s.height/18)
+   func path(_ p:[(CGFloat,CGFloat)])->Path{var o=Path();o.addLines(p.map{CGPoint(x:$0.0,y:$0.1)});return o}
+   for m in [CGFloat(1),-1]{ // one half and its mirror image
+    func at(_ x:CGFloat,_ y:CGFloat)->(CGFloat,CGFloat){(9+m*x,y)}
+    let pen=StrokeStyle(lineWidth:1.25,lineCap:.round,lineJoin:.round)
+    c.stroke(Path(ellipseIn:CGRect(x:9+m*4.1-2.3,y:11.9,width:4.6,height:4.6)),with:.color(ink),style:pen)
+    c.stroke(path([at(2.8,12.2),at(0,8.4)]),with:.color(ink),style:pen)
+    c.fill(path([at(4.4,0.8),at(4.7,3.6),at(0.9,9.8),at(-0.9,8.8)]),with:.color(ink))
+   }
+  }.frame(width:17,height:17)
+ }
+}
+private struct RowKey<Face:View>:View{
+ let ink:Color,name:String,title:String,act:()->Void
+ @ViewBuilder let face:(Color)->Face
+ @State private var over=false
+ var body:some View{
+  Button(action:act){face(over ? EditTape.tint:ink.opacity(0.78)).frame(width:28,height:38).contentShape(Rectangle())}
+  .buttonStyle(.plain).onHover{over=$0}.help(name).accessibilityLabel(name+": "+title)
+ }
+}
 struct Shelf:View{
  @Environment(\.caseID) private var skin
  private var ivory:Color{CaseStyle(skin).text}
@@ -139,6 +165,7 @@ struct Shelf:View{
  let delete:(Entry) throws->Void
  @State private var doomed:Entry?
  @State private var asking=false
+ @State private var tossing=false
  @State private var trouble=""
  @State private var failed=false
  private func attempt(_ what:String,_ entry:Entry,_ act:(Entry) throws->Void){
@@ -185,7 +212,15 @@ struct Shelf:View{
  .onReceive(player.$file.removeDuplicates()){playing=$0}
  .onReceive(NotificationCenter.default.publisher(for:.edited)){_ in library.refresh()}
  .ask($asking,"Delete “"+(doomed?.title ?? "")+"”?",note:"The file will be moved to the Trash.",[.init(title:"Move to Trash",kind:.grave){if let doomed{attempt("delete",doomed,delete)}}])
+ .ask($tossing,"Remove “"+(doomed?.title ?? "")+"”?",note:"Remove from Library only takes it off the list: the file stays in its folder.",[
+ .init(title:"Remove from Library"){if let doomed{attempt("remove",doomed,takeOut)}},
+ .init(title:"Move File to Trash",kind:.grave){if let doomed{attempt("delete",doomed,delete)}}])
  .tell($failed,trouble)
+ }
+ private func deeds(_ row:Entry)->[Deed]{
+ [Deed(title:"Trim…",icon:"arrow.left.and.right.square"){edit(row)},
+ Deed(title:"Remove from Library",icon:"minus.circle",apart:true){attempt("remove",row,takeOut)},
+ Deed(title:"Delete File…",icon:"trash",grave:true){doomed=row;asking=true}]
  }
  func rows(_ visible:[Entry])->some View{
  LazyVStack(spacing:2){
@@ -200,10 +235,16 @@ struct Shelf:View{
  }
  Spacer()
  }.contentShape(Rectangle()).onTapGesture{pick(row)}
+ if wide{
+ HStack(spacing:0){
+ RowKey(ink:ivory,name:"Remove or delete",title:row.title,act:{doomed=row;tossing=true}){Image(systemName:"trash").font(.system(size:13)).foregroundStyle($0)}
+ RowKey(ink:ivory,name:"Edit",title:row.title,act:{edit(row)}){Scissors(ink:$0)}
+ }
+ }
  Button{NSWorkspace.shared.activateFileViewerSelecting([row.src])}label:{
  HStack(spacing:5){
  Image(systemName:"folder").font(.system(size:12))
- Text(row.src.pathExtension.uppercased()).font(.system(size:10,design:.monospaced))
+ Text(row.src.pathExtension.uppercased()).font(.system(size:10,design:.monospaced)).frame(minWidth:wide ? 25:nil,alignment:.leading)
  }.foregroundStyle(ivory.opacity(0.78)).frame(height:38).contentShape(Rectangle())
  }.buttonStyle(.plain).fixedSize().help("Show in Finder: "+row.src.lastPathComponent).accessibilityLabel("Show in Finder: "+row.title)
  Text(row.time).foregroundStyle(ivory).font(.system(size:12,design:.monospaced)).fixedSize().onTapGesture{pick(row)}
@@ -218,12 +259,7 @@ struct Shelf:View{
  }.buttonStyle(.plain).help(marked ? "Remove from favorites":"Add to favorites")
  .accessibilityLabel(marked ? "Remove from favorites":"Add to favorites")
  }.padding(.leading,8).padding(.trailing,4).frame(height:54).background(ivory.opacity(0.01)).contentShape(Rectangle())
- .contextMenu{
- Button{edit(row)}label:{Label(wide ? "Edit…":"Trim…",systemImage:wide ? "scissors":"arrow.left.and.right.square")}
- Divider()
- Button{attempt("remove",row,takeOut)}label:{Label("Remove from Library",systemImage:"minus.circle")}
- Button(role:.destructive){doomed=row;asking=true}label:{Label("Delete File…",systemImage:"trash")}
- }
+ .choices(wide ? []:deeds(row)) // in full screen the row has keys for them
  }
  }.background(alignment:.topLeading){
  if let index=visible.firstIndex(where:{$0.src==current}){

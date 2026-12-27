@@ -4,6 +4,7 @@ import AVFoundation
 /// A part of the file, in seconds of the file.
 struct Piece:Equatable{
  var from:Double,to:Double
+ var still=false // a gap that stays in the finished song, as silence
  var length:Double{to-from}
  static let least=0.1
 }
@@ -56,14 +57,6 @@ struct Cuts:Equatable{
   }
   return c
  }
- /// What is cut away between two pieces moves: one gets longer, the other shorter by as much.
- func roll(_ i:Int,_ d:Double,_ whole:Double)->Cuts{
-  var c=self;let a=pieces[i],b=pieces[i+1]
-  let d=max(max(a.from+Piece.least-a.to,-b.from),min(min(b.to-Piece.least-b.from,whole-a.to),d))
-  c.pieces[i].to+=d;c.pieces[i+1].from+=d
-  for k in closed.indices where closed[k].from>=a.to-0.0005 && closed[k].to<=b.from+0.0005{c.closed[k].from+=d;c.closed[k].to+=d}
-  return c
- }
  /// The piece keeps its length and moves along the file by d, as far as its neighbours let it.
  func slip(_ i:Int,_ d:Double,_ whole:Double)->Cuts{
   var c=self;let p=pieces[i]
@@ -73,50 +66,86 @@ struct Cuts:Equatable{
   c.pieces[i]=Piece(from:p.from+d,to:p.to+d)
   return c
  }
- func split(_ t:Double)->Cuts?{
-  var before=0.0
-  for (i,p) in pieces.enumerated(){
-   let x=t-before
-   if x<p.length{
-    guard x>=Piece.least,p.length-x>=Piece.least else{return nil}
-    var c=self;c.pieces.replaceSubrange(i...i,with:[Piece(from:p.from,to:p.from+x),Piece(from:p.from+x,to:p.to)]);return c
-   }
-   before+=p.length
-  }
-  return nil
+ /// Cuts at a moment of the file, unless it is in the grey or too near to an edge.
+ func split(_ s:Double)->Cuts?{
+  guard let i=pieces.firstIndex(where:{s-$0.from>=Piece.least && $0.to-s>=Piece.least}) else{return nil}
+  var c=self;let p=pieces[i];c.pieces.replaceSubrange(i...i,with:[Piece(from:p.from,to:s),Piece(from:s,to:p.to)]);return c
  }
- /// Which piece a moment is in, and where that begins.
- func piece(_ t:Double)->(Int,Double)?{
-  var before=0.0
-  for (i,p) in pieces.enumerated(){if t<before+p.length || i==pieces.count-1{return (i,before)};before+=p.length}
-  return nil
+ /// Whether a moment of the file can be heard.
+ func hears(_ s:Double)->Bool{pieces.contains{!$0.still && s>=$0.from && s<$0.to}}
+ func shut(_ s:Double)->Bool{closed.contains{s>$0.from+0.0005 && s<$0.to-0.0005}}
+ /// The tape from its beginning to its end: the pieces and, silent, the grey between them.
+ private func reel(_ whole:Double)->[Piece]{
+  var out=[Piece](),at=0.0
+  func grey(_ to:Double){
+   for c in closed.sorted(by:{$0.from<$1.from}) where c.to>at && c.from<to{still(c.from);at=max(at,c.to)}
+   still(to)
+  }
+  func still(_ to:Double){
+   guard to>at else{return}
+   if to-at>=0.01{out.append(Piece(from:at,to:to,still:true))}
+   else if let l=out.last,!l.still,abs(l.to-at)<0.0005{out[out.count-1].to=to} // too short to fade out and in
+   else{out.append(Piece(from:at,to:to))}
+   at=to
+  }
+  for p in pieces{grey(p.from);out.append(p);at=p.to}
+  grey(whole)
+  return out
+ }
+ /// The finished song with its gaps: the grey between two pieces becomes silence. What is cut off at the ends is not a gap.
+ func filled(_ whole:Double)->Cuts{
+  var all=reel(whole)
+  while all.first?.still==true{all.removeFirst()}
+  while all.last?.still==true{all.removeLast()}
+  return Cuts(pieces:all)
+ }
+ var hasGaps:Bool{pieces.contains{$0.still}}
+ /// Whether nothing is heard at a moment of the song.
+ func rests(_ t:Double)->Bool{let s=source(t);return pieces.contains{$0.still && s>=$0.from && s<$0.to} && !hears(s)}
+ /// The same to be edited again: the gaps are grey, and what was closed up stays closed.
+ func opened()->Cuts{
+  guard hasGaps else{return self}
+  var c=Cuts(pieces:pieces.filter{!$0.still})
+  for (a,b) in zip(pieces,pieces.dropFirst()) where b.from-a.to>0.0005{c.closed.append(Piece(from:a.to,to:b.from))}
+  return c
  }
  // MARK: the sound
  enum Step{case part(AVAudioFramePosition,AVAudioFrameCount),mix(AVAudioPCMBuffer)}
  /// What has to be played from a frame of the song on. Where two pieces meet that do not follow each other in the file, one
- /// fades into the other within 10 ms, or it would click.
- func steps(_ f:AVAudioFile,from start:AVAudioFramePosition=0)->[Step]{
+ /// fades into the other within 10 ms, or it would click. With `tape`, the length of the file, the grey is played too, as silence.
+ func steps(_ f:AVAudioFile,from start:AVAudioFramePosition=0,tape whole:Double?=nil)->[Step]{
   let hz=f.processingFormat.sampleRate,half=AVAudioFramePosition(hz*0.005)
-  let parts=pieces.map{p->(AVAudioFramePosition,AVAudioFramePosition) in
-   let a=AVAudioFramePosition((p.from*hz).rounded());return (a,min(f.length,AVAudioFramePosition((min(p.to*hz,Double(f.length))).rounded())))}
+  let parts=(whole.map(reel) ?? pieces).map{p->(AVAudioFramePosition,AVAudioFramePosition,Bool) in
+   let a=AVAudioFramePosition((p.from*hz).rounded());return (a,min(f.length,AVAudioFramePosition((min(p.to*hz,Double(f.length))).rounded())),p.still)}
   var out=[Step](),at=AVAudioFramePosition(0)
-  func add(_ a:AVAudioFramePosition,_ b:AVAudioFramePosition){ // frames of the file; `at` is where they come in the song
+  let second=AVAudioFramePosition(hz),nothing=Cuts.silence(f,second)
+  func add(_ a:AVAudioFramePosition,_ b:AVAudioFramePosition,_ still:Bool){ // frames of the file; `at` is where they come in the song
    let skip=max(0,start-at);at+=b-a
-   if a+skip<b{out.append(.part(a+skip,AVAudioFrameCount(b-a-skip)))}
+   if still{
+    var left=b-a-skip
+    while left>0{if let s=left>=second ? nothing:Cuts.silence(f,left){out.append(.mix(s))};left-=second}
+   }else if a+skip<b{out.append(.part(a+skip,AVAudioFrameCount(b-a-skip)))}
   }
   for (i,p) in parts.enumerated() where p.1>p.0{
-   let joinsBefore=i>0 && parts[i-1].1 != p.0,joinsAfter=i<parts.count-1 && parts[i+1].0 != p.1
-   add(p.0+(joinsBefore ? half:0),p.1-(joinsAfter ? half:0))
+   let joinsBefore=i>0 && (parts[i-1].1 != p.0 || parts[i-1].2 != p.2),joinsAfter=i<parts.count-1 && (parts[i+1].0 != p.1 || parts[i+1].2 != p.2)
+   add(p.0+(joinsBefore ? half:0),p.1-(joinsAfter ? half:0),p.2)
    if joinsAfter{
     let skip=max(0,start-at);at+=2*half
-    if skip<2*half,let b=Cuts.blend(f,p.1-half,parts[i+1].0-half,2*half,skip){out.append(.mix(b))}
+    if skip<2*half,let b=Cuts.blend(f,p.2 ? nil:p.1-half,parts[i+1].2 ? nil:parts[i+1].0-half,2*half,skip){out.append(.mix(b))}
    }
   }
   return out
  }
- private static func blend(_ f:AVAudioFile,_ a:AVAudioFramePosition,_ b:AVAudioFramePosition,_ n:AVAudioFramePosition,_ skip:AVAudioFramePosition)->AVAudioPCMBuffer?{
-  func read(_ from:AVAudioFramePosition)->[[Float]]{ // silence where the file has nothing
+ private static func silence(_ f:AVAudioFile,_ n:AVAudioFramePosition)->AVAudioPCMBuffer?{
+  guard let b=AVAudioPCMBuffer(pcmFormat:f.processingFormat,frameCapacity:AVAudioFrameCount(n)),let x=b.floatChannelData else{return nil}
+  b.frameLength=AVAudioFrameCount(n)
+  for c in 0..<Int(f.processingFormat.channelCount){x[c].update(repeating:0,count:Int(n))}
+  return b
+ }
+ private static func blend(_ f:AVAudioFile,_ a:AVAudioFramePosition?,_ b:AVAudioFramePosition?,_ n:AVAudioFramePosition,_ skip:AVAudioFramePosition)->AVAudioPCMBuffer?{
+  func read(_ from:AVAudioFramePosition?)->[[Float]]{ // silence where the file has nothing
    var out=[[Float]](repeating:[Float](repeating:0,count:Int(n)),count:Int(f.processingFormat.channelCount))
+   guard let from else{return out}
    let lo=max(0,from),hi=min(f.length,from+n)
    guard hi>lo,let buf=AVAudioPCMBuffer(pcmFormat:f.processingFormat,frameCapacity:AVAudioFrameCount(hi-lo)) else{return out}
    f.framePosition=lo
@@ -162,12 +191,12 @@ enum Edit{
  private static func key(_ url:URL)->String{"edit."+plain(url).path}
  private static func aside(_ url:URL)->String{"editMarks."+plain(url).path}
  private static func size(_ url:URL)->Double{((try? fm.attributesOfItem(atPath:plain(url).path))?[.size] as? Double) ?? -1}
- /// The pieces that count as the song. A file of another size is another file.
+ /// The pieces that count as the song; a silent gap is written backwards. A file of another size is another file.
  static func of(_ url:URL)->Cuts?{
   let d=UserDefaults.standard
   if let s=d.array(forKey:key(url)) as? [Double],s.count>=3,s.count%2==1,s[0]==size(url){
-   let c=Cuts(pieces:stride(from:1,to:s.count,by:2).map{Piece(from:s[$0],to:s[$0+1])})
-   return c.pieces.allSatisfy{$0.from>=0 && $0.length>=Piece.least-0.0005} ? c:nil
+   let c=Cuts(pieces:stride(from:1,to:s.count,by:2).map{s[$0]>s[$0+1] ? Piece(from:s[$0+1],to:s[$0],still:true):Piece(from:s[$0],to:s[$0+1])})
+   return c.pieces.allSatisfy{$0.from>=0 && $0.length>=($0.still ? 0:Piece.least-0.0005)} ? c:nil
   }
   // 1.68 knew one piece only
   guard let s=d.array(forKey:"trim."+plain(url).path) as? [Double],s.count==3,s[0]>=0,s[1]-s[0]>=Piece.least,s[2]==size(url) else{return nil}
@@ -176,7 +205,7 @@ enum Edit{
  static func set(_ url:URL,_ cuts:Cuts?){
   let d=UserDefaults.standard
   d.removeObject(forKey:"trim."+plain(url).path)
-  if let cuts{d.set([size(url)]+cuts.pieces.flatMap{[$0.from,$0.to]},forKey:key(url))}else{d.removeObject(forKey:key(url))}
+  if let cuts{d.set([size(url)]+cuts.pieces.flatMap{$0.still ? [$0.to,$0.from]:[$0.from,$0.to]},forKey:key(url))}else{d.removeObject(forKey:key(url))}
  }
  /// Place, loop and marks go where their sound goes. Marks on what is cut away are put aside and come back with it.
  /// `copy`: a new file made from this one gets them, and here nothing changes.
@@ -275,7 +304,7 @@ enum Edit{
    let (whole,copy)=try sound(url);if let copy{spare.append(copy)}
    guard let mixed=cuts.render(whole) else{throw Trouble(errorDescription:"The song could not be put together. Nothing was changed.")}
    spare.append(mixed)
-   args+=["--make",url.path,mixed.path,cuts.pieces.map{"\($0.from),\($0.to)"}.joined(separator:","),suffix]
+   args+=["--make",url.path,mixed.path,cuts.pieces.map{$0.still ? "\($0.to),\($0.from)":"\($0.from),\($0.to)"}.joined(separator:","),suffix]
   }
   p.arguments=args+(asNew ? [label]:[])
   p.standardOutput=out;p.standardError=FileHandle.nullDevice;p.standardInput=FileHandle.nullDevice
@@ -307,36 +336,44 @@ extension Player{
  /// The whole file is on, with its pieces. In the small window only where the song begins and ends can be changed.
  func startEdit(_ url:URL,recent:String){
   guard !editSaving else{return}
+  let url=url.standardizedFileURL.resolvingSymlinksInPath()
+  if edit != nil,file==url{return} // it is being edited already
   loadFile(url.standardizedFileURL.resolvingSymlinksInPath(),autoplay:false,recent:recent,whole:true)
  }
  /// The length of the picture of the tape: while editing it is the whole file, but for the grey that was taken away.
  var axis:Double{edit.map{$0.tape(editWhole)} ?? duration}
  /// Where on it the pin is.
- var pin:Double{axis>0 ? min(axis,edit.map{$0.tape($0.source(at))} ?? at)/axis:0}
+ var pin:Double{axis>0 ? min(axis,at)/axis:0}
+ /// The pin is in the grey, where nothing is heard or seen.
+ var quiet:Bool{edit.map{!$0.hears($0.file(at))} ?? cuts?.rests(at) ?? false}
+ var canCut:Bool{edit.map{$0.split($0.file(at)) != nil} ?? false}
  var fullEdit:Bool{edit != nil && studio && !editSaving}
- func change(_ new:Cuts,record:Bool=true,listen join:Int?=nil,pin place:Double?=nil){
+ /// `listen`: a moment of the file, an edge that was moved. What is around it is played, of the grey only a little.
+ /// Everywhere here `at` and `duration` count along the tape, grey and all.
+ func change(_ new:Cuts,record:Bool=true,listen edge:Double?=nil,pin place:Double?=nil){
   guard let old=edit else{return}
   if isPlaying{tick()}
-  let s=old.source(at)
+  let s=old.file(at)
   if record,new != old{editPast.append(EditStep(cuts:old,marks:editMarks));if editPast.count>200{editPast.removeFirst()}}
-  halt();edit=new;duration=new.total;editGap=nil
+  halt();edit=new;duration=new.tape(editWhole);editGap=nil
   if let n=editPick,n>=new.pieces.count{editPick=nil}
-  if let join{
-   let t=new.pieces[..<join].reduce(0){$0+$1.length}
-   listen(max(0,t-2),min(duration-0.03,t+2),then:t)
-  }else{seek(place ?? new.near(s))}
+  if let edge{
+   let t=new.tape(edge)
+   listen(max(0,t-(new.hears(new.file(t-0.05)) ? 2:0.5)),min(duration-0.03,t+(new.hears(new.file(t+0.05)) ? 2:0.5)),then:t)
+  }else{seek(place ?? new.tape(s))}
  }
- func splitEdit(){
-  guard fullEdit,let c=edit,let new=c.split(at),let (i,_)=c.piece(at) else{return}
-  let t=at,run=isPlaying
-  slashed=Slash(at:c.source(t));editPick=i+1;change(new,pin:t);if run{begin()}
+ /// At the pin, or at another moment of the file; the pin stays where it is.
+ func splitEdit(at place:Double?=nil){
+  guard fullEdit,let c=edit,let new=c.split(place ?? c.file(at)) else{return}
+  let s=place ?? c.file(at),run=isPlaying
+  slashed=Slash(at:s);editPick=new.pieces.firstIndex{$0.from==s};change(new);if run{begin()}
  }
  /// The chosen piece turns grey; a grey part that is chosen goes away altogether.
  func deletePiece(){
-  if fullEdit,let c=edit,let g=editGap,g<=c.pieces.count{change(c.close(g,editWhole),pin:at);return}
+  if fullEdit,let c=edit,let g=editGap,g<=c.pieces.count{change(c.close(g,editWhole));return}
   guard fullEdit,let c=edit,let i=editPick,c.pieces.count>1,c.pieces.indices.contains(i) else{return}
   var new=c;new.pieces.remove(at:i);editPick=nil
-  change(new,pin:new.pieces[..<min(i,new.pieces.count)].reduce(0){$0+$1.length})
+  change(new,pin:new.tape(c.pieces[i].from))
  }
  func undoEdit(){
   guard edit != nil,!editSaving,let last=editPast.popLast(),let file else{return}
@@ -353,7 +390,7 @@ extension Player{
  /// Splits with nothing taken out between them are no cuts.
  private static func joined(_ c:Cuts)->Cuts{
   var out=[Piece]()
-  for p in c.pieces{if let l=out.last,abs(l.to-p.from)<0.0005{out[out.count-1].to=p.to}else{out.append(p)}}
+  for p in c.pieces{if let l=out.last,l.still==p.still,abs(l.to-p.from)<0.0005{out[out.count-1].to=p.to}else{out.append(p)}}
   return Cuts(pieces:out)
  }
  func askEdit(){
@@ -374,14 +411,15 @@ extension Player{
  func leaveEdit(){if let edit,!editSaving,editPast.contains(where:{$0.cuts != edit}),let file,fm.fileExists(atPath:file.path){_=storeEdit()}}
  private func storeEdit()->Bool{
   guard let file,let c=edit else{return false}
-  let whole=Cuts(pieces:[Piece(from:0,to:editWhole)]),plain=Player.joined(c)
+  let whole=Cuts(pieces:[Piece(from:0,to:editWhole)]),plain=Player.joined(c),done=closeGaps ? c:c.filled(editWhole)
   let nothing=plain.pieces.count==1 && plain.pieces[0].from<0.02 && plain.pieces[0].to>editWhole-0.02
-  Edit.move(file,from:Edit.of(file) ?? .all,to:nothing ? whole:c)
-  Edit.set(file,nothing ? nil:c)
+  Edit.move(file,from:Edit.of(file) ?? .all,to:nothing ? whole:done)
+  Edit.set(file,nothing ? nil:done)
   NotificationCenter.default.post(name:.edited,object:nil)
   return true
  }
- var editJoined:Cuts?{edit.map(Player.joined)}
+ var editJoined:Cuts?{edit.map{Player.joined(closeGaps ? $0:$0.filled(editWhole))}}
+ var editGaps:Bool{edit?.filled(editWhole).hasGaps == true}
  /// In the file, or in a new one beside it.
  func writeEdit(new asNew:Bool=false){
   guard let file,let c=editJoined,!editSaving else{return}
@@ -425,7 +463,8 @@ private struct EditQuestions:ViewModifier{
  }
  func body(content:Content)->some View{
   content
-  .ask($p.editAsking,(p.editJoined?.pieces.count ?? 1)>1 ? "Save Edit":"Save Trim",answers)
+  .ask($p.editAsking,(p.editJoined?.pieces.count ?? 1)>1 ? "Save Edit":"Save Trim",answers,
+   check:p.editGaps ? .init(title:"Close gaps",on:"Cut-out parts are skipped",off:"Cut-out parts stay as silence",value:$p.closeGaps):nil)
   .tell(Binding(get:{!p.editProblem.isEmpty},set:{if !$0{p.editProblem=""}}),"Couldn’t write the file",note:p.editProblem)
  }
 }

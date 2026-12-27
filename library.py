@@ -127,7 +127,8 @@ def trim(path,start,end,label=None):
 
 def make(path,sound,pieces,suffix,label=None):
     """Writes a song that was put together from several pieces to a hidden file beside the old one. `sound` is the finished
-    sound, exactly as it is heard; the picture of a video is put together here. Everything keeps the kind it had."""
+    sound, exactly as it is heard; the picture of a video is put together here. A piece written backwards is a gap: it stays
+    black. Everything keeps the kind it had."""
     from uuid import uuid4
     path=path.resolve(strict=True)
     info=probe(path,"-select_streams","a:0","-show_entries","stream=codec_name,start_time,bit_rate,sample_fmt,bits_per_raw_sample,bits_per_sample,channels:format=start_time,bit_rate,duration")
@@ -149,7 +150,7 @@ def make(path,sound,pieces,suffix,label=None):
     new=path.with_name(".trim-"+uuid4().hex+suffix)
     base_=[tool("ffmpeg"),"-nostdin","-loglevel","error","-protocol_whitelist","file,pipe"]
     title=retitled(path,label);named=["-metadata","title="+title] if title else []
-    total=sum(b-a for a,b in pieces)
+    total=sum(abs(b-a) for a,b in pieces)
     try:
         if stream is None:
             subprocess.check_call(base_+["-i",str(sound),"-i",str(path),"-map","0:a:0","-map_metadata","1",*named,*kind,str(new)])
@@ -164,8 +165,10 @@ def make(path,sound,pieces,suffix,label=None):
             with tempfile.TemporaryDirectory(prefix="Turnaround-") as room:
                 lines=[]
                 for i,(from_,to) in enumerate(pieces):
+                    dark=["-vf","drawbox=color=black:t=fill"] if to<from_ else []
+                    from_,to=min(from_,to),max(from_,to)
                     part=Path(room)/f"{i}.mp4"
-                    subprocess.check_call(base_+["-ss",f"{max(0,shift+from_):.6f}","-i",str(path),"-t",f"{to-from_:.6f}","-map",f"0:{stream}","-an","-sn","-dn","-fps_mode","passthrough",*look,"-b:v",pace,"-bf","0","-allow_sw","1","-video_track_timescale","90000","-map_metadata","-1",str(part)])
+                    subprocess.check_call(base_+["-ss",f"{max(0,shift+from_):.6f}","-i",str(path),"-t",f"{to-from_:.6f}","-map",f"0:{stream}","-an","-sn","-dn","-fps_mode","passthrough",*dark,*look,"-b:v",pace,"-bf","0","-allow_sw","1","-video_track_timescale","90000","-map_metadata","-1",str(part)])
                     # where the picture is over before the sound there is nothing to put in
                     if probe(part,"-show_entries","stream=index").get("streams"):lines.append(f"file '{part.name}'\ninpoint 0\nduration {to-from_:.6f}\n")
                     elif lines:lines[-1]=lines[-1].rsplit("duration ",1)[0]+f"duration {float(lines[-1].rsplit('duration ',1)[1])+to-from_:.6f}\n"

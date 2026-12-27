@@ -150,6 +150,11 @@ struct Projection:NSViewRepresentable{
  func updateNSView(_ v:Wall,context:Context){if v.picture.player !== film.screen{v.picture.player=film.screen};film.view=v}
  static func dismantleNSView(_ v:Wall,coordinator:()){v.picture.player=nil}
 }
+/// Where a song that is edited has nothing, its picture has nothing either.
+private struct Dark:View{
+ @ObservedObject var player:Player
+ var body:some View{Color.black.opacity(player.quiet ? 1:0).allowsHitTesting(false)}
+}
 /// The banner, or the video while one is loaded: at the right, as high as the box, with the logo in the dark beside it.
 struct Screen<Banner:View,Logo:View>:View{
  let player:Player
@@ -174,6 +179,7 @@ struct Screen<Banner:View,Logo:View>:View{
       ZStack{
        if film==nil,let still{Image(nsImage:still).resizable().scaledToFit()}
        if let film{Projection(film:film)}
+       Dark(player:player)
       }.frame(width:w,height:min(box.size.height,w/aspect)).part("film")
       .overlay(alignment:.leading){ // it comes out of the dark, like the banners
        if room>8{LinearGradient(colors:[.black,.clear],startPoint:.leading,endPoint:.trailing).frame(width:min(26,w*0.06))}

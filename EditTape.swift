@@ -27,24 +27,32 @@ struct Pin:Shape{
  }
 }
 /// The head of the playhead as it turns into a blade, flat like the playhead itself: 0 is the head, 1 the blade.
-/// `x` 0 is the cut and `y` 0 the upper edge of the tape; the slanted end is ground, a white edge on a grey blade.
+/// Its right half grows into the blade while its left half draws in. `x` 0 is the cut and `y` 0 the upper edge of the tape;
+/// the slanted end is ground, a white edge on a grey blade.
 private struct Knife:View,Animatable{
  static let room=CGSize(width:16,height:22),tip:CGFloat=18 // what it needs beside and above that place; how far it reaches down
- var turned:CGFloat
- var animatableData:CGFloat{get{turned} set{turned=newValue}}
+ var turned:CGFloat,open:CGFloat // open: as in the Pin, whose head it takes over just as it is
+ var animatableData:AnimatablePair<CGFloat,CGFloat>{get{.init(turned,open)} set{turned=newValue.first;open=newValue.second}}
+ private static func smooth(_ t:CGFloat)->CGFloat{let t=min(1,max(0,t));return t*t*t*(t*(t*6-15)+10)}
  var body:some View{
   Canvas{ctx,_ in
    guard turned>0.001 else{return}
    ctx.translateBy(x:Self.room.width,y:Self.room.height)
-   func at(_ a:(CGFloat,CGFloat),_ b:(CGFloat,CGFloat))->CGPoint{CGPoint(x:a.0+(b.0-a.0)*turned,y:a.1+(b.1-a.1)*turned)}
-   func shape(_ p:[CGPoint])->Path{var o=Path();o.addLines(p);o.closeSubpath();return o}
-   let steel=shape([at((-5,0),(-0.8,-14)),at((5,0),(13,-14)),at((5,7),(13,4.2)),at((0.8,11.2),(0,Self.tip)),at((-0.8,11.2),(-0.8,Self.tip)),at((-5,7),(-0.8,15))])
-   var soft=ctx;soft.addFilter(.shadow(color:.black.opacity(0.7*min(1,turned)),radius:1.5));soft.fill(steel,with:.color(.white))
-   let k=min(1,max(0,turned*1.6-0.6)) // the edge comes when the shape is nearly there
-   guard k>0 else{return}
-   ctx.clip(to:steel)
-   ctx.fill(shape([CGPoint(x:-3,y:-16),CGPoint(x:15,y:-16),CGPoint(x:15,y:-4.4),CGPoint(x:-3,y:14.7)]),with:.color(Color(hex:0xaeb7bf).opacity(k)))
-   var line=Path();line.move(to:CGPoint(x:-3,y:14.7));line.addLine(to:CGPoint(x:15,y:-4.4));ctx.stroke(line,with:.color(Color(hex:0x39424a).opacity(k)),lineWidth:1)
+   func mix(_ a:CGFloat,_ b:CGFloat,_ m:CGFloat)->CGFloat{a+(b-a)*m}
+   func shape(_ p:[(CGFloat,CGFloat)])->Path{var o=Path();o.addLines(p.map{CGPoint(x:$0.0,y:$0.1)});o.closeSubpath();return o}
+   let near=min(1,max(0,open)),k=1+0.55*near,half=1.3*near,line=0.8+0.5*near,inner=half-0.8*(1-near)
+   let c=Self.smooth(turned*1.5),e=Self.smooth((turned-0.12)/0.88)
+   let left = mix(-(half+5*k),-0.8,c)
+   let small=shape([(left,0),(min(0,-inner),0),(min(0,-inner),12*k-line),(max(left,-(half+line)),12*k-line),(left,mix(7*k,12*k-line,c))])
+   let top=mix(0,-14,e),right=mix(half+5*k,13,e),side=mix(7*k,4.2,e),tip=mix(12*k-line,Self.tip,e),back=mix(inner,-0.8,e)
+   let big=shape([(back,top),(right,top),(right,side),(mix(half+line,0.2,e),tip),(back,tip)])
+   var soft=ctx;soft.addFilter(.shadow(color:.black.opacity(0.7*max(near,e)),radius:1.5))
+   soft.drawLayer{l in l.fill(small,with:.color(.white));l.fill(big,with:.color(.white))}
+   let ground=mix(0,6,e) // how much of the end is ground
+   ctx.clip(to:big)
+   ctx.fill(shape([(back,top),(right,top),(right,side-ground),(back,tip-ground+0.3)]),with:.color(Color(hex:0xaeb7bf).opacity(e)))
+   var edge=Path();edge.move(to:CGPoint(x:back,y:tip-ground+0.3));edge.addLine(to:CGPoint(x:right,y:side-ground))
+   ctx.stroke(edge,with:.color(Color(hex:0x39424a).opacity(min(1,max(0,(e-0.3)/0.6)))),lineWidth:1)
   }.frame(width:2*Self.room.width,height:Self.room.height+Self.tip+6).allowsHitTesting(false).accessibilityHidden(true)
  }
 }
@@ -77,11 +85,14 @@ struct EditTape:View{
  var expansion:CGFloat
  @ObservedObject var p:Player
  let ink:Color
- enum Grip:Equatable{case edge(Int,Int),roll(Int),slip(Int),blade,pin}
+ enum Grip:Equatable{case edge(Int,Int),slip(Int),blade,pin}
  @State private var grip:Grip?
  @State private var over:Grip?
  @State private var near:CGFloat? // where the mouse came to the pin; only then it offers to cut
  @State private var draft:Cuts?
+ private final class Spot{var x:CGFloat?} // where the mouse is; kept without drawing anything anew
+ @State private var spot=Spot()
+ @State private var aim:CGFloat? // the same while the mouse is a blade
  @State private var amount=0.0
  @State private var mouse=CGPoint.zero
  // a cut: the point of the blade, the opening behind it, and what of it has been shown to the end
@@ -102,7 +113,7 @@ struct EditTape:View{
   func x(_ t:Double)->CGFloat{(cuts.tape(t)-begin)*w/d} // where a moment of the file is
   func t(_ x:CGFloat)->Double{cuts.file(begin+x*d/w)}
   var spans:[(CGFloat,CGFloat)]{cuts.pieces.map{(x($0.from),x($0.to))}}
-  func head(_ t:Double)->CGFloat{x(min(whole,cuts.source(t)))}
+  func head(_ t:Double)->CGFloat{(t-begin)*w/d} // where a moment of the tape is
   /// What is cut away: before the first piece, between the pieces, after the last.
   var gaps:[(CGFloat,CGFloat,Double)]{
    let p=cuts.pieces,starts=[0]+p.map(\.to),stops=p.map(\.from)+[whole]
@@ -118,7 +129,9 @@ struct EditTape:View{
   guard let s=p.slashed,s.id != shown,c.pieces.count>1 else{return nil}
   return (0..<c.pieces.count-1).first{abs(c.pieces[$0].to-s.at)<0.001 && abs(c.pieces[$0+1].from-s.at)<0.001}
  }
- private func armed(_ q:Plan)->Bool{grip.map{$0 == .blade} ?? (over == .blade && offers(q))}
+ /// B: the mouse itself is the blade, with a line through the tape.
+ private var blading:Bool{full && p.blading}
+ private func armed(_ q:Plan)->Bool{!blading && (grip.map{$0 == .blade} ?? (over == .blade && offers(q)))}
  private func slash(){
   guard let id=p.slashed?.id else{return}
   if reduceMotion{shown=id;landed=id;turn+=1;return}
@@ -129,18 +142,18 @@ struct EditTape:View{
   after(0.24){raised=true;withAnimation(.easeInOut(duration:0.24)){stroke=0};withAnimation(.spring(response:0.34,dampingFraction:0.62)){part=0}}
   after(0.72){shown=id;stroke=0;fall=0;part=0;raised=false;over=nil;turn+=1}
  }
- private func canSplit()->Bool{full && grip.map{$0 == .pin || $0 == .blade} != false && p.edit?.split(p.at) != nil}
+ private func canSplit()->Bool{full && grip.map{$0 == .pin || $0 == .blade} != false && p.canCut}
  /// The mouse is at the pin: anywhere along the line, or about its head. While playing the pin leaves it behind.
- private func offers(_ q:Plan)->Bool{near.map{abs($0-q.head(p.at))<=14} == true && canSplit()}
+ private func offers(_ q:Plan)->Bool{!blading && near.map{abs($0-q.head(p.at))<=14} == true && canSplit()}
  private func meets(_ pt:CGPoint,_ q:Plan)->Bool{
   let off=abs(pt.x-q.head(p.at));return canSplit() && (off<=6 || (off<=14 && pt.y<=q.top+27))
  }
  /// How far into a piece its edges can be taken hold of; the same width lights up.
- private static func reach(_ length:CGFloat)->CGFloat{min(10,max(4,length*0.3))}
+ private static func reach(_ length:CGFloat)->CGFloat{min(18,max(5,length*0.35))}
  private func find(_ pt:CGPoint,_ q:Plan)->Grip{
+  if blading{return .blade}
   let head=q.head(p.at),s=q.spans,last=s.count-1,gaps=q.gaps
   if meets(pt,q),abs(pt.x-head)<=14,pt.y>=q.top,pt.y<=q.top+27{return .blade}
-  if full{for i in 0..<last where abs(pt.x-(gaps[i+1].0+gaps[i+1].1)/2)<=11 && abs(pt.y-q.top-q.h/2)<=12{return .roll(i)}}
   if full,p.slipping,let i=s.firstIndex(where:{pt.x>=$0.0 && pt.x<$0.1}){return .slip(i)}
   var best:(CGFloat,Grip)?
   for (i,e) in s.enumerated(){
@@ -148,7 +161,7 @@ struct EditTape:View{
    for (side,off) in [(0,pt.x-e.0),(1,e.1-pt.x)]{
     let outermost=side==0 ? i==0:i==last
     let g=gaps[i+side]
-    guard full || outermost,off>=(outermost ? -10:-min(8,(g.1-g.0)/3)),off<=inner else{continue}
+    guard full || outermost,off>=(outermost ? -14:-min(14,(g.1-g.0)/3)),off<=inner else{continue}
     if best==nil || abs(off)<best!.0{best=(abs(off),.edge(i,side))}
    }
   }
@@ -160,11 +173,21 @@ struct EditTape:View{
   let near=5*q.d/q.w
   return p.editMarks.map(\.time).filter{abs($0-s)<near}.min{abs($0-s)<abs($1-s)} ?? s
  }
+ /// Where the blade cuts, as a moment of the file: a mark or the pin attracts it.
+ private func target(_ x:CGFloat,_ q:Plan)->Double{
+  let near=5*q.d/q.w,s=min(q.whole,max(0,q.t(x))),pin=q.cuts.file(p.at)
+  return (p.editMarks.map(\.time)+[pin]).filter{abs($0-s)<near}.min{abs($0-s)<abs($1-s)} ?? s
+ }
  private func moment(_ x:CGFloat,_ q:Plan)->Double{
-  min(p.duration,max(0,q.cuts.near(snapped(min(q.whole,max(0,q.t(x))),q))))
+  min(p.duration,max(0,q.cuts.tape(snapped(min(q.whole,max(0,q.t(x))),q))))
  }
  private func act(_ q:Plan,_ origin:CGPoint,_ pos:CGPoint,_ ended:Bool){
   guard let c=p.edit,p.duration>0,!p.editSaving else{grip=nil;return}
+  if blading,grip==nil || grip == .blade{
+   aim=pos.x;grip=ended ? nil:.blade
+   if ended,pos.x>=0,pos.x<=q.w{p.splitEdit(at:target(pos.x,q))}
+   return
+  }
   if grip==nil{grip=find(origin,q);if p.isPlaying,grip != .pin,grip != .blade{p.toggle()}}
   let moved=abs(pos.x-origin.x)>2,by=(pos.x-origin.x)*q.d/q.w,whole=p.editWhole
   mouse=pos
@@ -176,10 +199,6 @@ struct EditTape:View{
    side=s;let was=s==0 ? c.pieces[i].from:c.pieces[i].to
    let n=c.edge(i,s,snapped(was+by,q)-was,whole);new=n
    amount=(s==0 ? n.pieces[i].from:n.pieces[i].to)-was
-  case .roll(let i):
-   var d=by;let a=c.pieces[i].to+by,b=c.pieces[i+1].from+by
-   if snapped(a,q) != a{d+=snapped(a,q)-a}else{d+=snapped(b,q)-b}
-   let n=c.roll(i,d,whole);new=n;amount=n.pieces[i].to-c.pieces[i].to
   case .slip(let i):let n=c.slip(i,by,whole);new=n;amount=n.pieces[i].from-c.pieces[i].from
   }
   if grip == .pin{
@@ -194,10 +213,9 @@ struct EditTape:View{
   switch g{
   case .edge(let i,_):
    if side==0{
-    if i==0{p.change(new,pin:0)}else{p.change(new,listen:i)}
-   }else if i==new.pieces.count-1{p.change(new,pin:max(0,new.total-2))}else{p.change(new,listen:i+1)}
-  case .roll(let i):p.change(new,listen:i+1)
-  case .slip(let i):p.editPick=i;p.change(new,listen:i)
+    let s=new.pieces[i].from;if i==0{p.change(new,pin:new.tape(s))}else{p.change(new,listen:s)}
+   }else{let s=new.pieces[i].to;if i==new.pieces.count-1{p.change(new,pin:max(0,new.tape(s)-2))}else{p.change(new,listen:s)}}
+  case .slip(let i):p.editPick=i;p.change(new,listen:new.pieces[i].from)
   default:break
   }
  }
@@ -218,7 +236,6 @@ struct EditTape:View{
      guard !p.editSaving else{return nil}
      switch find(pt,q){
      case .edge(_,let side):return .brackets[side]
-     case .roll:return .resizeLeftRight
      case .slip:return NSEvent.pressedMouseButtons==0 ? .openHand:.closedHand
      case .blade:return .unseen // the playhead is the blade
      case .pin:return .arrow
@@ -228,27 +245,18 @@ struct EditTape:View{
     .onContinuousHover{phase in // before the offset, or it would be told places 8 points too far left
      switch phase{
      case .active(let pt):
-      let at=CGPoint(x:pt.x-Wave.gutter,y:pt.y),g=find(at,q),n=meets(at,q) ? at.x:nil
+      let at=CGPoint(x:pt.x-Wave.gutter,y:pt.y)
+      spot.x=at.x;if blading,aim != at.x{aim=at.x}
+      let g=find(at,q),n=meets(at,q) ? at.x:nil
       if over != g{over=g};if near != n{near=n}
-     case .ended:over=nil;near=nil
+     case .ended:over=nil;near=nil;spot.x=nil;if aim != nil{aim=nil}
      }
     }
     .offset(x:-Wave.gutter)
     .help(help(active))
     Group{
      if let i=seam(q.cuts){Wound(x:s[i].1,arms:(Self.arm(s[i]),Self.arm(s[i+1])),tint:Self.tint,fall:fall,part:part).frame(width:q.w,height:q.h).offset(y:q.top)}
-     pin(q,active).opacity(seam(q.cuts) != nil && !raised ? 0:1) // its line makes way for the cut
-     if full{
-      ForEach(0..<max(0,s.count-1),id:\.self){i in
-       let hot=active == .roll(i)
-       let g=q.gaps[i+1],x=(g.0+g.1)/2
-       if x > -12,x<q.w+12,seam(q.cuts) != i{
-        Image(systemName:"arrow.left.and.right").font(.system(size:13,weight:.bold)).foregroundStyle(hot ? .white:Color(white:0.66))
-        .shadow(color:.black,radius:1).shadow(color:.black.opacity(0.9),radius:2.5)
-        .position(x:x,y:q.top+q.h/2)
-       }
-      }
-     }
+     pin(q,active).opacity(seam(q.cuts) != nil && !raised && !blading ? 0:1) // its line makes way for the cut
      if draft != nil{
       Text(String(format:"%+.2f s",amount)).font(.system(size:11,weight:.semibold,design:.monospaced)).foregroundStyle(Self.tint)
       .padding(.horizontal,7).padding(.vertical,4).background(.black.opacity(0.9),in:RoundedRectangle(cornerRadius:4))
@@ -268,23 +276,30 @@ struct EditTape:View{
    .overlay(alignment:.topLeading){blade(q)}
    .onChange(of:armed(q)){turn+=1}
    .onChange(of:p.slashed){slash()}
+   .onChange(of:blading){aim=blading ? spot.x:nil;grip=nil;turn+=1}
   }
   .accessibilityElement(children:.contain).accessibilityLabel("Editing the song")
  }
  private static func arm(_ e:(CGFloat,CGFloat))->CGFloat{min(14,max(4,(e.1-e.0)*0.35))}
  /// The head of the playhead turns into a blade where a click cuts, comes down with the click, goes back up and is the head again.
- private func turned(_ q:Plan)->Bool{draft==nil && (armed(q) || (seam(q.cuts) != nil && !raised))}
- private var turning:Animation?{reduceMotion ? nil:.spring(response:0.26,dampingFraction:0.8)}
+ private func turned(_ q:Plan)->Bool{!blading && turnedNow(q)}
+ private func turnedNow(_ q:Plan)->Bool{draft==nil && (armed(q) || (seam(q.cuts) != nil && !raised))}
+ private var turning:Animation?{reduceMotion ? nil:.linear(duration:0.34)} // the curves are in the Knife
  private func blade(_ q:Plan)->some View{
-  let x=seam(q.cuts) != nil ? q.x(p.slashed!.at):q.head(p.at),on=turned(q)
-  return Knife(turned:on ? 1:0).animation(turning,value:on)
-   .offset(x:x-Knife.room.width,y:q.top-Knife.room.height+max(0,q.h-Knife.tip)*stroke)
+  let cutting=seam(q.cuts) != nil,down=cutting && !raised
+  let free=aim.flatMap{$0>=0 && $0<=q.w ? target($0,q):nil},x=blading ? (down ? q.x(p.slashed!.at):free.map(q.x) ?? 0):cutting ? q.x(p.slashed!.at):q.head(p.at)
+  let on=blading ? free != nil || down:turned(q),able = !blading || cutting || free.map{q.cuts.split($0) != nil} == true
+  return ZStack(alignment:.topLeading){
+   if blading,on,!down{Rectangle().fill(.white).frame(width:1.6,height:q.h).shadow(color:.black.opacity(0.8),radius:1.5).offset(x:x-0.8,y:q.top)}
+   Knife(turned:on ? 1:0,open:!on && offers(q) ? 1:0).animation(turning,value:on)
+    .offset(x:x-Knife.room.width,y:q.top-Knife.room.height+max(0,q.h-Knife.tip)*stroke)
+  }.opacity(able ? 1:0.4).allowsHitTesting(false).accessibilityHidden(true)
  }
  /// Always there while it only opens: a view that comes and goes under the mouse ends its hovering.
  @ViewBuilder private func pin(_ q:Plan,_ active:Grip?)->some View{
-  let head=q.head(p.at),s=q.spans
-  if draft==nil,head >= -0.1,head<=q.w+0.1,let first=s.first,let last=s.last{
-   let lo=max(0,first.0),hi=min(q.w,max(lo+1.6,last.1)),x=min(hi-0.8,max(lo+0.8,head)),on=turned(q),open:CGFloat=offers(q) && !on ? 1:0
+  let head=q.head(p.at)
+  if draft==nil,head >= -0.1,head<=q.w+0.1{
+   let lo:CGFloat=0,hi=q.w,x=min(hi-0.8,max(lo+0.8,head)),on=turned(q),open:CGFloat=offers(q) && !on ? 1:0
    ZStack{
     Pin(x:x,lo:lo,hi:hi,open:open,gap:true,blade:on ? 1:0).fill(Color(hex:0x0a0f17).opacity(0.85))
     Pin(x:x,lo:lo,hi:hi,open:open,blade:on ? 1:0).fill(.white).shadow(color:.black.opacity(open>0 ? 0.8:0),radius:1.5)
@@ -346,10 +361,9 @@ struct EditTape:View{
  private func help(_ g:Grip?)->String{
   switch g{
   case .edge(_,let side):return side==0 ? "Drag to change where this begins":"Drag to change where this ends"
-  case .roll:return "Drag to move the cut: one piece gets longer, the other shorter"
   case .slip:return "Drag to move the piece along the song"
-  case .blade:return "Cut here  (S)"
-  default:return full ? "Click to move the playhead and choose a piece or a grey part · Hold T and drag to move a piece along the song":"Drag the edges to where the song should begin and end"
+  case .blade:return blading ? "Click to cut  ·  B or Esc: the arrow again":"Cut here  (S)"
+  default:return full ? "Click to move the playhead and choose a piece or a grey part · B: cut with the mouse · Hold T and drag to move a piece along the song":"Drag the edges to where the song should begin and end"
   }
  }
  /// What is cut away: a piece of blank material in the place of the sound.
@@ -393,7 +407,6 @@ struct EditTape:View{
     guard x>=(-1),x<=w+1,fresh.map{($0==i && side==1) || ($0+1==i && side==0)} != true else{continue}
     if !full && !outermost{if side==1{ctx.fill(Path(CGRect(x:x-0.5,y:0,width:1,height:h)),with:.color(ink.opacity(0.5)))};continue}
     var hot=active == .edge(i,side)
-    if case .roll(let j)=active{hot=(i==j && side==1) || (i==j+1 && side==0)}
     if case .slip(let j)=active{hot=i==j}
     // corners, and a fine line that is exactly the edge; between two pieces that touch a hairline shows the cut
     let into:CGFloat=side==0 ? 1:-1,out=x+into*(outermost ? 0:0.5),arm=Self.arm(e),tall=min(16,h*0.22),color=hot ? Color.white:Self.tint
