@@ -4,6 +4,8 @@ import Combine
 struct Release{let version,date:String,notes:[String]}
 /// What each version brought, newest first. build.sh stops when the version it builds is missing here.
 let releases:[Release]=[
+ Release(version:"1.73",date:"Dec 28, 2026",notes:[
+  "In full screen the playlists are one below the other, and the songs have more room."]),
  Release(version:"1.72",date:"Dec 28, 2026",notes:[
   "The library has playlists. Press + for a new one, drag songs in, drag the keys into any order. A Spotify playlist you download becomes one by itself, and the first star makes Favorites.",
   "Click the record: it changes to a 45, a 78, a tape reel, a cassette, a MiniDisc or a CD. Each style has its own.",

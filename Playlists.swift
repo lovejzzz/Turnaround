@@ -244,12 +244,12 @@ struct ListKeyFace:View{
   .compositingGroup().shadow(color:.black.opacity(down ? 0:0.75),radius:1.2,y:1.4).offset(y:down ? 0.8:0)
  }
 }
-/// Keys of one size: two in a row in full screen, one below the other in the small window.
+/// Keys of one size, one below the other.
 private struct Bank:Layout{
- let side:CGFloat,across:Int,gap:CGFloat=3
- func sizeThatFits(proposal:ProposedViewSize,subviews:Subviews,cache:inout ())->CGSize{let n=CGFloat((subviews.count+across-1)/across);return CGSize(width:CGFloat(across)*(side+gap)-gap,height:max(0,n*(side+gap)-gap))}
+ let side:CGFloat,gap:CGFloat=3
+ func sizeThatFits(proposal:ProposedViewSize,subviews:Subviews,cache:inout ())->CGSize{CGSize(width:side,height:max(0,CGFloat(subviews.count)*(side+gap)-gap))}
  func placeSubviews(in b:CGRect,proposal:ProposedViewSize,subviews:Subviews,cache:inout ()){
-  for (i,v) in subviews.enumerated(){v.place(at:CGPoint(x:b.minX+CGFloat(i%across)*(side+gap),y:b.minY+CGFloat(i/across)*(side+gap)),proposal:.init(width:side,height:side))}
+  for (i,v) in subviews.enumerated(){v.place(at:CGPoint(x:b.minX,y:b.minY+CGFloat(i)*(side+gap)),proposal:.init(width:side,height:side))}
  }
 }
 /// Something that hangs from the mouse: a song on its way to a list, or a list on its way to another place.
@@ -259,13 +259,13 @@ final class Haul:ObservableObject{
  @Published var aim:String? // the list below the mouse that would take the song
  final class Spot:ObservableObject{@Published var at=CGPoint.zero} // apart: only what hangs there is drawn anew
  let spot=Spot()
- var bank=CGRect.zero,rack=CGRect.zero,side:CGFloat=74,across=2 // where the keys lie, and what one sees of them
+ var bank=CGRect.zero,rack=CGRect.zero,side:CGFloat=74 // where the keys lie, and what one sees of them
  private var last=Date.distantPast,clock:Timer?
  var song:Bool{if case .song?=load{return true};return false}
  /// The place below the mouse. A place stays where it is while the keys change theirs.
  private func place(at p:CGPoint)->Int?{
   guard rack.contains(p),bank.contains(p) else{return nil}
-  return Int((p.y-bank.minY)/(side+3))*across+min(across-1,Int((p.x-bank.minX)/(side+3)))
+  return Int((p.y-bank.minY)/(side+3))
  }
  /// Again now and then, for a mouse that rests at the end of the keys, or on keys that went on below it.
  func move(_ p:CGPoint,_ lists:Playlists,reduced:Bool,scroll:@escaping(Bool)->Void){
@@ -329,7 +329,7 @@ struct ListKeys:View{
  @Environment(\.caseID) private var skin
  @Environment(\.accessibilityReduceMotion) private var reduced
  static func side(_ wide:Bool)->CGFloat{wide ? 74:56}
- static func width(_ wide:Bool)->CGFloat{(wide ? 2*side(wide)+3:side(wide))+8}
+ static func width(_ wide:Bool)->CGFloat{side(wide)+8}
  private var side:CGFloat{Self.side(wide)}
  private func rename(_ l:Playlist){name=l.name;naming=l.id;DispatchQueue.main.async{writing=true}}
  private func named(){if let naming{lists.rename(naming,name)};stop()}
@@ -343,7 +343,7 @@ struct ListKeys:View{
   VStack(spacing:3){
    ScrollViewReader{reader in
     ScrollView(.vertical,showsIndicators:false){
-     Bank(side:side,across:wide ? 2:1){
+     Bank(side:side){
       ForEach(lists.lists){l in
        ListKeyFace(list:l,picture:picture(l),side:side,on:lit==l.id,pressed:pressed==l.id,aimed:haul.aim==l.id,naming:naming==l.id)
        .overlay(alignment:.bottom){
@@ -375,7 +375,7 @@ struct ListKeys:View{
        .accessibilityElement(children:naming==l.id ? .contain:.ignore).accessibilityLabel(l.name).accessibilityAddTraits(lit==l.id ? [.isButton,.isSelected]:.isButton).accessibilityAction{lists.current=l.id}
        .id(l.id).transition(.scale(scale:0.7).combined(with:.opacity))
       }
-     }.onGeometryChange(for:CGRect.self){$0.frame(in:.named("shelf"))}action:{haul.bank=$0;haul.side=side;haul.across=wide ? 2:1}
+     }.onGeometryChange(for:CGRect.self){$0.frame(in:.named("shelf"))}action:{haul.bank=$0;haul.side=side}
      .padding(.bottom,1)
     }
     .frame(maxHeight:.infinity).clipShape(RoundedRectangle(cornerRadius:cap.radius*side/74))
@@ -399,7 +399,7 @@ struct ListKeys:View{
  /// One row on, up or down.
  private func scroll(_ reader:ScrollViewProxy,_ down:Bool){
   let row=side+3,first=(haul.rack.minY-haul.bank.minY)/row,last=(haul.rack.maxY-haul.bank.minY+3)/row // rows in sight
-  let i=Int(down ? (last+0.05).rounded(.down):(first-0.05).rounded(.up)-1)*haul.across,all=lists.lists
+  let i=Int(down ? (last+0.05).rounded(.down):(first-0.05).rounded(.up)-1),all=lists.lists
   let next=all.indices.contains(i) ? all[i]:nil
   if let next{withAnimation(.easeOut(duration:0.2)){reader.scrollTo(next.id,anchor:down ? .bottom:.top)}}
  }
