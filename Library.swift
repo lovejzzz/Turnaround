@@ -52,7 +52,7 @@ class Library:ObservableObject{
  self.looking=false
  let list=list.filter(Library.belongs) // it may have been taken out while this was looking
  if self.again{self.again=false;self.entries=list;self.refresh();return}
- self.entries=list
+ self.entries=list;Playlists.shared.meet(list)
  Player.warm(list.map{$0.src})
  self.dressNext(list.filter{!$0.cover.isEmpty && UserDefaults.standard.string(forKey:"icon."+$0.name) != $0.stamp}[...],tag)
  }
@@ -76,7 +76,7 @@ extension Library{
  private static func belongs(_ entry:Entry)->Bool{fm.fileExists(atPath:entry.src.path) && !isOut(entry.src)}
  func takeOut(_ entry:Entry) throws{
  if fm.fileExists(atPath:entry.src.path),setxattr(entry.src.path,Library.mark,"1",1,0,0) != 0{throw NSError(domain:NSPOSIXErrorDomain,code:Int(errno))}
- entries.removeAll{$0.name==entry.name}
+ entries.removeAll{$0.name==entry.name};Playlists.shared.forget(entry.name)
  }
  /// To the Trash. The folder of the album goes along when nothing else is in it, so that both can be brought back together.
  func delete(_ entry:Entry,keepFolder:Bool) throws{
@@ -88,7 +88,7 @@ extension Library{
  try fm.trashItem(at:alone && !keepFolder ? album:file,resultingItemURL:nil)
  Edit.forget(file,part)
  }
- entries.removeAll{$0.name==entry.name}
+ entries.removeAll{$0.name==entry.name};Playlists.shared.forget(entry.name)
  }
 }
 extension Job{
@@ -152,10 +152,12 @@ struct Shelf:View{
  let imported:URL?
  @State private var playing:URL?
  private var current:URL?{imported ?? playing}
- @State private var favoritesOnly=false
  @State private var query=""
  @FocusState private var searching:Bool
- @State private var stars=Set(UserDefaults.standard.stringArray(forKey:"goldStars") ?? [])
+ @ObservedObject private var lists=Playlists.shared
+ @StateObject private var haul=Haul()
+ @State private var ending:Playlist?
+ @State private var parting=false
  let player:Player
  @Environment(\.accessibilityReduceMotion) private var reduced
  let wide:Bool
@@ -174,7 +176,10 @@ struct Shelf:View{
  }
  var body:some View{
  let words=query.split(whereSeparator:{$0.isWhitespace})
- let visible=library.entries.filter{(!favoritesOnly || stars.contains($0.name)) && $0.matches(words)}
+ let known=Dictionary(library.entries.map{($0.name,$0)},uniquingKeysWith:{a,_ in a}),list=lists.now
+ // a search looks through everything
+ let visible = !words.isEmpty || list.id==Playlist.all ? library.entries.filter{$0.matches(words)}:list.songs.compactMap{known[$0]}
+ let picture:(Playlist)->NSImage?={Mosaic.picture($0,known,library)}
  VStack(spacing:7){
  HStack{
  Text("LIBRARY").tracking(2).font(.system(size:11,weight:.bold,design:.monospaced)).engraved().part("library")
@@ -192,35 +197,43 @@ struct Shelf:View{
  .part("search").onTapGesture{searching=true}.help("Search by title, artist, or album  (⌘F)")
  .onChange(of:searching){player.typing=searching}
  .onReceive(NotificationCenter.default.publisher(for:.findSong)){_ in searching=true}
- Button{favoritesOnly.toggle()}label:{
- Image(systemName:favoritesOnly ? "star.fill":"star").font(.system(size:13,weight:.semibold))
- .foregroundStyle(favoritesOnly ? Color(hex:0xffce68):CaseStyle(skin).engraving)
- .frame(width:26,height:18).background(favoritesOnly ? Color.black.opacity(0.72):Color.clear,in:RoundedRectangle(cornerRadius:5))
- .contentShape(Rectangle())
- }.buttonStyle(.plain).part("starred").help(favoritesOnly ? "Show all songs":"Show favorites only")
- .accessibilityLabel(favoritesOnly ? "Show all songs":"Show favorites only").accessibilityAddTraits(favoritesOnly ? .isSelected:[])
  }
- if visible.isEmpty && (favoritesOnly || !words.isEmpty){
- Text(words.isEmpty ? "No favorites yet":"No matches").font(.system(size:12)).foregroundStyle(ivory.opacity(0.72)).frame(maxWidth:.infinity,maxHeight:wide ? .infinity:54).glassPanel().part("list")
- }else if wide || !visible.isEmpty{
- ScrollView(.vertical){rows(visible)}.id(favoritesOnly)
- .frame(maxHeight:wide ? .infinity:CGFloat(visible.count*56-2))
- .clipShape(RoundedRectangle(cornerRadius:4)).glassPanel().part("list")
+ HStack(spacing:8){
+ ListKeys(lists:lists,haul:haul,library:library,wide:wide,searching:!words.isEmpty,player:player,picture:picture){ending=$0;parting=true}
+ Group{
+ if visible.isEmpty{
+ Text(!words.isEmpty ? "No matches":list.id==Playlist.stars ? "No favorites yet":list.takes ? "Drag songs here":list.id==Playlist.recent ? "What you download lands here":"No songs yet").font(.system(size:12)).foregroundStyle(ivory.opacity(0.72)).frame(maxWidth:.infinity,maxHeight:.infinity)
+ }else{
+ ScrollView(.vertical){rows(visible)}.id(words.isEmpty ? list.id:"search")
  }
- if !wide{Spacer(minLength:0)}
+ }.frame(maxWidth:.infinity,maxHeight:.infinity).clipShape(RoundedRectangle(cornerRadius:4)).glassPanel().part("list")
+ }
  }.padding(12).background(Plate(bottom:wide ? 6:16,lie:.shelf)).part("shelf")
+ .coordinateSpace(name:"shelf")
+ .overlay{HaulView(haul:haul,lists:lists,library:library,side:ListKeys.side(wide),picture:picture)}
  .onReceive(player.$file.removeDuplicates()){playing=$0}
  .onReceive(NotificationCenter.default.publisher(for:.edited)){_ in library.refresh()}
  .ask($asking,"Delete “"+(doomed?.title ?? "")+"”?",note:"The file will be moved to the Trash.",[.init(title:"Move to Trash",kind:.grave){if let doomed{attempt("delete",doomed,delete)}}])
- .ask($tossing,"Remove “"+(doomed?.title ?? "")+"”?",note:"Remove from Library only takes it off the list: the file stays in its folder.",[
+ .ask($tossing,"Remove “"+(doomed?.title ?? "")+"”?",note:"Remove from Library only takes it off the list: the file stays in its folder.",(out==nil ? []:[
+ .init(title:"Remove from “"+list.name+"”"){if let doomed{out?(doomed)}}])+[
  .init(title:"Remove from Library"){if let doomed{attempt("remove",doomed,takeOut)}},
  .init(title:"Move File to Trash",kind:.grave){if let doomed{attempt("delete",doomed,delete)}}])
+ .ask($parting,"Delete “"+(ending?.name ?? "")+"”?",note:ending?.id==Playlist.stars ? "All stars are taken off. The songs stay in the library.":"The songs stay in the library.",[.init(title:"Delete Playlist",kind:.grave){if let ending{withAnimation(reduced ? nil:.easeInOut(duration:0.2)){lists.delete(ending.id)}}}])
  .tell($failed,trouble)
  }
+ /// Takes a song off the list that is on show. There is none when all songs are on show.
+ private var out:((Entry)->Void)?{
+ let l=lists.now;guard l.id != Playlist.all,query.allSatisfy(\.isWhitespace) else{return nil}
+ return{e in withAnimation(reduced ? nil:.easeInOut(duration:0.2)){lists.take(e.name,from:l.id)}}
+ }
  private func deeds(_ row:Entry)->[Deed]{
- [Deed(title:"Trim…",icon:"arrow.left.and.right.square"){edit(row)},
- Deed(title:"Remove from Library",icon:"minus.circle",apart:true){attempt("remove",row,takeOut)},
- Deed(title:"Delete File…",icon:"trash",grave:true){doomed=row;asking=true}]
+ var all=[Deed(title:"Trim…",icon:"arrow.left.and.right.square"){edit(row)},
+ Deed(title:"Show in Finder",icon:"folder"){NSWorkspace.shared.activateFileViewerSelecting([row.src])}]
+ let out=out
+ if let out{all.append(Deed(title:"Remove from “"+lists.now.name+"”",icon:"text.badge.minus",apart:true){out(row)})}
+ all.append(Deed(title:"Remove from Library",icon:"minus.circle",apart:out==nil){attempt("remove",row,takeOut)})
+ all.append(Deed(title:"Delete File…",icon:"trash",grave:true){doomed=row;asking=true})
+ return all
  }
  func rows(_ visible:[Entry])->some View{
  LazyVStack(spacing:2){
@@ -235,23 +248,29 @@ struct Shelf:View{
  }
  Spacer()
  }.contentShape(Rectangle()).onTapGesture{pick(row)}
+ .gesture(DragGesture(minimumDistance:6,coordinateSpace:.named("shelf")) // to a list
+ .onChanged{g in
+ if haul.load==nil{haul.spot.at=g.location;haul.load = .song(row)}
+ haul.move(g.location,lists,reduced:reduced){NotificationCenter.default.post(name:.haulScroll,object:$0)}
+ }.onEnded{_ in haul.drop(lists)})
  if wide{
  HStack(spacing:0){
  RowKey(ink:ivory,name:"Remove or delete",title:row.title,act:{doomed=row;tossing=true}){Image(systemName:"trash").font(.system(size:13)).foregroundStyle($0)}
  RowKey(ink:ivory,name:"Edit",title:row.title,act:{edit(row)}){Scissors(ink:$0)}
  }
  }
+ if wide{
  Button{NSWorkspace.shared.activateFileViewerSelecting([row.src])}label:{
  HStack(spacing:5){
  Image(systemName:"folder").font(.system(size:12))
- Text(row.src.pathExtension.uppercased()).font(.system(size:10,design:.monospaced)).frame(minWidth:wide ? 25:nil,alignment:.leading)
+ Text(row.src.pathExtension.uppercased()).font(.system(size:10,design:.monospaced)).frame(minWidth:25,alignment:.leading)
  }.foregroundStyle(ivory.opacity(0.78)).frame(height:38).contentShape(Rectangle())
  }.buttonStyle(.plain).fixedSize().help("Show in Finder: "+row.src.lastPathComponent).accessibilityLabel("Show in Finder: "+row.title)
+ }
  Text(row.time).foregroundStyle(ivory).font(.system(size:12,design:.monospaced)).fixedSize().onTapGesture{pick(row)}
- let marked=stars.contains(row.name)
+ let marked=lists.starred(row.name)
  Button{
- if marked{stars.remove(row.name)}else{stars.insert(row.name)}
- UserDefaults.standard.set(Array(stars),forKey:"goldStars")
+ withAnimation(reduced ? nil:.easeInOut(duration:0.2)){lists.star(row.name)}
  }label:{
  Image(systemName:marked ? "star.fill":"star")
  .foregroundStyle(marked ? Color(hex:0xf4c26c):ivory.opacity(0.42))

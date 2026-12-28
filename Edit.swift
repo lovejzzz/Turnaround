@@ -433,7 +433,7 @@ extension Player{
     switch result{
     case .success(let made):
      Edit.move(file,from:was,to:c,copy:asNew ? made:nil)
-     if !asNew{Edit.dropAside(file)}
+     if !asNew{Edit.dropAside(file)}else if let name=Places.named(made){Playlists.shared.arrive(name)}
      // another song may be on by now
      if self.file==file{
       self.loadFile(made,autoplay:false,fromStart:true,recent:Places.named(made),again:true)

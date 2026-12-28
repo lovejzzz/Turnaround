@@ -174,6 +174,19 @@ final class Stage{
   let fade=CAGradientLayer();fade.startPoint=CGPoint(x:0,y:0.5);fade.endPoint=CGPoint(x:1,y:0.5);fade.colors=[Stage.clear,Stage.solid];fade.locations=[0,NSNumber(value:Double(over/trail))]
   fade.frame=CGRect(origin:.zero,size:last.size);l.mask=fade
  }
+ /// The keys of the playlists: each goes to its place by itself, seen through the tray they lie in.
+ private func keys(_ leaf:Leaf,in home:Node){
+  if let s=small.parts["keys"],let w=wide.parts["keys"],s.height>1,w.height>1{
+   let room=box(s,w,in:home,radius:3),tray=leaf.isWide ? w:s
+   for (name,own) in scene(leaf.isWide).parts where name.hasPrefix("key."){
+    guard let a=small.parts[name],let b=wide.parts[name] else{continue}
+    let seen=own.intersection(tray);guard seen.width>1,seen.height>1 else{continue} // the photograph shows no more of it
+    func same(_ r:CGRect)->CGRect{let k=r.width/own.width;return CGRect(x:r.minX+(seen.minX-own.minX)*k,y:r.minY+(seen.minY-own.minY)*k,width:seen.width*k,height:seen.height*k)}
+    if let l=cut(leaf,seen,.plain){l.minificationFilter = .trilinear;put(l,same(a),same(b),in:room)}
+   }
+  }
+  bar("newlist",10,30,10,leaf,in:home)
+ }
  /// A bar with writing at both ends and in the middle. Only the plain stretches between them give.
  private func bar(_ name:String,_ lead:CGFloat,_ middle:CGFloat,_ trail:CGFloat,_ leaf:Leaf,in home:Node){
   guard let s=small.parts[name],let w=wide.parts[name],s.height>1,w.height>1 else{return}
@@ -221,7 +234,7 @@ final class Stage{
   for (x,y,length) in [(0,0,118),(a/2-40,b/2-40,80),(a-52,b-52,52)] as [(CGFloat,CGFloat,CGFloat)]{
    if let l=cut(leaf,CGRect(x:leaf.isWide ? y:x,y:0,width:length,height:barHeight),.plain){put(l,CGRect(x:x,y:0,width:length,height:barHeight),CGRect(x:y,y:0,width:length,height:barHeight),in:top)}
   }
-  part("library",.lifted,leaf,in:shelf);part("search",.round(5),leaf,.trail,in:shelf);part("starred",.lifted,leaf,.trail,in:shelf)
+  part("library",.lifted,leaf,in:shelf);part("search",.round(5),leaf,.trail,in:shelf);keys(leaf,in:on(1,.wide))
   content("list",trail:172,leaf,in:on(1,.wide))
   if extras.film==nil{ // a video, or no film
    if let bs=s["banner"],let bw=w["banner"]{
@@ -234,11 +247,11 @@ final class Stage{
     }else if let l=cut(leaf,own,.plain){l.minificationFilter = .trilinear;put(l,across(bs),across(bw),in:room)}
    }
   }
-  if s["status"] != nil,w["status"] != nil{bar("status",170,0,150,leaf,in:source)}else{part("linkicon",.lifted,leaf,in:source);part("linktext",.lifted,leaf,in:source);for name in ["paste","fresh","video","details","rule","open"]{part(name,.lifted,leaf,.trail,in:source)}}
+  if s["status"] != nil,w["status"] != nil{bar("status",170,0,150,leaf,in:source)}else{part("linkicon",.lifted,leaf,in:source);part("linktext",.lifted,leaf,in:source);for name in ["paste","fresh","video","details","rule","open","retry"]{part(name,.lifted,leaf,.trail,in:source)}}
   part("format",.lifted,leaf,in:source);part("type",.round(4),leaf,in:source);bar("download",56,170,56,leaf,in:source)
   part("preview",.round(8),leaf,in:source)
   // the display and the waveform; where the display makes room the mixer comes in, fixed to its right end
-  part("record",.disc,leaf,in:deck);part("kind",.lifted,leaf,in:deck);part("title",.lifted,leaf,in:deck);part("artist",.lifted,leaf,in:deck)
+  part("record",Carrier.now.round ? .disc:.round(5),leaf,in:deck);part("kind",.lifted,leaf,in:deck);part("title",.lifted,leaf,in:deck);part("artist",.lifted,leaf,in:deck)
   trace(leaf,in:on(3,.wide))
   guard let display=s["display"],let shown=w["display"],let play=s["play"] else{return}
   if let r=s["gain"]{part("gain",.lifted,leaf,.trail,in:deck,wide:CGRect(x:shown.maxX-(display.maxX-r.minX),y:shown.midY-r.height/2,width:r.width,height:r.height))}
@@ -268,7 +281,7 @@ final class Stage{
   panels=[box(CGRect(x:0,y:0,width:a.width,height:barHeight),CGRect(x:0,y:0,width:b.width,height:barHeight),in:window)]
   for name in ["shelf","source","deck"]{panels.append(panel(name,looks,in:window))}
   // boxes first, then what lies in them
-  for (name,home) in [("list",panels[1]),("banner",panels[2]),("link",panels[2]),("display",panels[3]),("wave",panels[3])]{
+  for (name,home) in [("list",panels[1]),("rack",panels[1]),("banner",panels[2]),("link",panels[2]),("display",panels[3]),("wave",panels[3])]{
    if let s=small.parts[name],let w=wide.parts[name],max(s.height,w.height)>1{put(frame(looks.glass,2),s.insetBy(dx:-2,dy:-2),w.insetBy(dx:-2,dy:-2),in:home)}
   }
   if let film=extras.film,let s=small.parts["banner"],let w=wide.parts["banner"]{ // a low window has no room for it: then it opens

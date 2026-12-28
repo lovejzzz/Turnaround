@@ -62,7 +62,7 @@ def playlist():
     except Exception:pass # never set up: its own defaults do
     SpotifyClient.init(**known)
     about,songs=Playlist.get_metadata(url)
-    say(name=about['name'])
+    say(name=about['name'],cover=about.get('cover_url') or None)
     for s in songs:
         song=dict(s.json,list_name=about['name'],list_url=url,list_length=len(songs))
         say(id=s.song_id,title=s.name,artist=', '.join(s.artists),seconds=s.duration,song=song)

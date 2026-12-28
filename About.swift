@@ -4,6 +4,13 @@ import Combine
 struct Release{let version,date:String,notes:[String]}
 /// What each version brought, newest first. build.sh stops when the version it builds is missing here.
 let releases:[Release]=[
+ Release(version:"1.72",date:"Dec 28, 2026",notes:[
+  "The library has playlists. Press + for a new one, drag songs in, drag the keys into any order. A Spotify playlist you download becomes one by itself, single songs land in Recent, and the first star makes Favorites.",
+  "Click the record: it changes to a 45, a 78, a tape reel, a cassette, a MiniDisc or a CD. Each style has its own.",
+  "The waveform shows how loud the music is. Loud recordings are no longer one solid block.",
+  "When a download fails, press Retry in the link field. Of many songs, only the missing ones are downloaded again.",
+  "The lists of formats are made of the same material as the app, and FLAC comes first.",
+  "The Paste button is gone: press ⌘V, also without clicking the field."]),
  Release(version:"1.71",date:"Dec 27, 2026",notes:[
   "The link field shows the download now: how far it is, and when it is done. Click it to enter the next link.",
   "When a download is done, a folder appears beside it: it shows the song in Finder. To open a file, drop it on the window or press ⌘O.",

@@ -173,9 +173,11 @@ Your music and practice records are kept.
 | ⌘F | Search the library |
 | ⌃⌘F | Full screen |
 
+The keys beside the songs are your playlists. **Recent** holds the songs you downloaded one by one, **All Songs** holds everything, and the first star you give makes **Favorites**. Press **+** for a playlist of your own and drag songs onto its key. When you download a Spotify playlist or videos of a YouTube channel, a playlist with that name is made for them. Drag the keys to change their order, and right-click one to rename or delete it: the songs stay in the library.
+
 To remove or delete a song, click the waste basket beside it in full screen, or right-click it in the small window. **Remove from Library** only takes it off the list: the file stays in its folder. If the song is in the player, it leaves the player too; a song that is playing stays until you pause it or it ends. To bring it back, open the file and press **Add to the Library**, or download it again. Deleting asks first, then moves the file to the Trash.
 
-You can also drag the record to scratch. The knob at the top right changes the look of the whole app, and the wave in the middle of the title bar shows the version and what's new.
+You can also drag the record to scratch, or click it to change it: LP, 45, 78, open reel, cassette, MiniDisc or CD. Each look of the app comes with one of its own. The knob at the top right changes the look of the whole app, and the wave in the middle of the title bar shows the version and what's new.
 
 ## Where things are kept
 

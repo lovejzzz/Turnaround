@@ -479,6 +479,7 @@ struct CaseStyle{
  init(_ value:Int){id=catalogue.prefix(12).contains(value) ? value:3}
  var glow:Color{Color(hex:[0,0xffda86,0,0xff6745,0,0,0xffb456,0x91d9ff,0xffb364,0xff985a,0x64efba,0xff7745,0xffcf69,0x77e7ff,0xffcb82,0xff935e][id])}
  var text:Color{Color(hex:[0,0xffe4ad,0,0xf9dec1,0,0,0xffddb2,0xcfe9ff,0xffdab2,0xffedcb,0xb2f4de,0xffd2a8,0xffe0a0,0xc0f6ff,0xffebca,0xffc79f][id])}
+ var metal:Color{Finish.all[id].rim}
  var shade:Color{Color(hex:[0,0x0b2428,0,0x191715,0,0,0x2d0d10,0x0d192c,0x27190f,0x2b231c,0x0e2420,0x281b15,0x1e101d,0x122633,0x1b1a18,0x2e1913][id])}
 }
 private struct Etch:ViewModifier{
@@ -537,6 +538,7 @@ private struct CasePicker:View{
  @AppStorage("titaniumHardware") var dial=3
  func apply(_ i:Int){
  id=i;mixer=i;dial=i
+ withAnimation(.timingCurve(0.3,0,0.2,1,duration:0.42)){UserDefaults.standard.set(-1,forKey:Carrier.key)} // and what the song lies on
  if let scene=styleFilms[i]{NotificationCenter.default.post(name:.styleFilmChosen,object:scene)}
  }
  var body:some View{

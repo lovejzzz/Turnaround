@@ -43,6 +43,7 @@ for raw in p.stdout:
         path=Path(name).resolve()
         if path.parent.parent==root and path.suffix.lower()=='.'+fmt and path.is_file() and path.stat().st_size:
             count+=1
+            print("@song "+link.split('?')[0].split('/')[-1],flush=True)
             print("@local "+named(path),flush=True)
             try:
                 cache.mkdir(exist_ok=True,parents=True)

@@ -395,7 +395,7 @@ struct EditTape:View{
     let x=Double(k)*w/Double(bars),at=q.t(x),wide=q.d/Double(bars),i=pieces.firstIndex{at>=$0.from && at<$0.to}
     guard at>=0,at<whole else{continue}
     let a=min(n-1,Int(at/whole*Double(n))),b=min(n,max(a+1,Int((at+wide)/whole*Double(n))))
-    let height=max(0.6,Double(p.peaks[a..<b].max() ?? 0)*(mid-7)),bar=CGRect(x:x,y:mid-height,width:0.57,height:height*2)
+    let height=max(0.6,Double(Player.level(p.peaks,a,b))*(mid-7)),bar=CGRect(x:x,y:mid-height,width:0.57,height:height*2)
     if i==nil{continue}else if full,pick==i{chosen.addRect(bar)}else if x<head{played.addRect(bar)}else{rest.addRect(bar)}
    }
    ctx.fill(rest,with:.color(ink.opacity(0.6)));ctx.fill(played,with:.color(ink));ctx.fill(chosen,with:.color(Self.tint))

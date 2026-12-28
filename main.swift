@@ -96,6 +96,7 @@ class Job: ObservableObject {
  @Published var link=""{didSet{if !link.isEmpty && local != nil{local=nil;added=nil}}}
  let player=Player()
  @Published var videoURL:URL?
+ var again:(()->Void)? // what went wrong, once more
  var landed:URL? // the file of the last download
  @Published var saved:URL? // downloaded, but not loaded because something is being practised
  @Published var typeLink=0 // asks for the keyboard in the link field
@@ -150,7 +151,8 @@ class Job: ObservableObject {
  }
  func addToLibrary(_ library:Library){
  guard let source=local,!adding,added==nil,!running else{return}
- adding=true;status="";error=false
+ adding=true;status="";error=false;whole=false
+ again={[weak self,weak library] in if let library{self?.addToLibrary(library)}}
  DispatchQueue.global(qos:.userInitiated).async{
  let process=Process(),out=Pipe()
  process.executableURL=runtime
@@ -167,7 +169,7 @@ class Job: ObservableObject {
  }()
  DispatchQueue.main.async{
  self.adding=false
- if let result{Library.takeBack(result);library.refresh()}
+ if let result{Library.takeBack(result);if let name=Places.named(result){Playlists.shared.arrive(name)};library.refresh()}
  guard self.local==source else{return}
  self.added=result
  if result==nil{self.error=true;self.status="Couldn’t add this file. Check the audio and available space."}
@@ -208,9 +210,11 @@ class Job: ObservableObject {
  func start(_ format:String){
  guard !running else{return}
  finishedLink="";videoURL=nil;saved=nil;ready=false;detail="";error=false
+ again=nil;whole=false
  guard let url=normal(link) else{status="Paste a valid Spotify or YouTube link";error=true;return}
+ again={[weak self] in self?.start(format)}
  guard let (proc,out)=launch(youtube(link)==nil ? "runner":"youtube",[url,format]) else{return}
- whole=false;status="Reading the link…"
+ status="Reading the link…"
  DispatchQueue.global().async {
  var log="",n=0,rest=""
  while true {
@@ -219,7 +223,7 @@ class Job: ObservableObject {
  let chunk=String(decoding:data,as:UTF8.self)
  log=String((log+chunk).suffix(16000))
  let lines=(rest+chunk).components(separatedBy:"\n");rest=lines.last!
- for line in lines.dropLast() where line.hasPrefix("@local "){Library.takeBack(Places.file(String(line.dropFirst(7))))}
+ for line in lines.dropLast() where line.hasPrefix("@local "){let name=String(line.dropFirst(7));Library.takeBack(Places.file(name));DispatchQueue.main.async{Playlists.shared.arrive(name)}}
  n+=chunk.components(separatedBy:"Downloaded \"").count-1
  let phase=log.components(separatedBy:"\n").dropLast().last(where:{$0.hasPrefix("@stage ")}).map{String($0.dropFirst(7))}
  let message=n>0 && phase.flatMap(TapeProgress.percentage)==nil ? "Downloaded \(n) so far, processing…" : phase ?? "Reading track info…"
@@ -239,7 +243,7 @@ class Job: ObservableObject {
  else{self.saved=Places.file(name).standardizedFileURL.resolvingSymlinksInPath()}
  }
  self.error=code != 0 && code != 3
- self.status=[0:"Download complete",2:"Some songs couldn’t be downloaded",3:"Already in your library, skipped"][Int(code)] ?? "Download failed. Check the link or your connection."
+ self.status=[0:"Download complete",2:"Some songs couldn’t be downloaded",3:"Already in your library, skipped"][Int(code)] ?? "Download failed. Check your connection."
  if self.ready && !self.error{self.sendOff()}
  if self.error {self.detail=report.isEmpty ? "No audio file was created.":report}
  }
@@ -481,21 +485,11 @@ struct GraphiteButtonFace:View{
 }
 /// What the sound of a YouTube video is saved as.
 enum Sound{
- static let formats=["mp3","flac","m4a","opus","ogg","wav"]
+ static let formats=["flac","mp3","m4a","opus","ogg","wav"]
  static let all=[""]+formats
  static func name(_ f:String)->String{formats.contains(f) ? f.uppercased():"Original"}
  static func kind(audio:Bool,_ f:String)->String{!audio ? "video":formats.contains(f) ? "audio."+f:"audio"}
  static let help="Original keeps the sound exactly as YouTube has it, as Opus or M4A. The others are made from it: no better, but they open in more places."
-}
-struct FormatMenu<Items:View>:View{
- let text:String
- var width:CGFloat=100
- @Environment(\.caseID) private var id
- @ViewBuilder let items:()->Items
- var body:some View{
- Menu{items()}label:{HStack(spacing:4){Text(text).tracking(text=="Original" ? 0:1).lineLimit(1);Spacer(minLength:0);Image(systemName:"chevron.down")}.foregroundStyle(CaseStyle(id).text).padding(.horizontal,12).frame(width:width+8,height:36).glassPanel()}
- .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().frame(width:width,height:36).glassPanel()
- }
 }
 struct GraphiteDownload:ButtonStyle {
  let hovered:Bool
@@ -584,14 +578,15 @@ struct CoverLanding:View{
  let artwork:NSImage?
  @State private var landed=false
  var body:some View{
- let side=landed ? target.width*0.474:78
+ let place=Carrier.now.cover(in:target)
+ let side=landed ? place.0.size:CGSize(width:78,height:78)
  ZStack{
  if let artwork{Image(nsImage:artwork).resizable().scaledToFill()}
  else{Color(hex:0xb13b22);Image(systemName:"music.note").foregroundStyle(ivory)}
- }.frame(width:side,height:side)
- .clipShape(RoundedRectangle(cornerRadius:landed ? side/2:6))
+ }.frame(width:side.width,height:side.height)
+ .clipShape(RoundedRectangle(cornerRadius:landed ? place.1:6))
  .shadow(color:.black.opacity(0.6),radius:landed ? 0:8,y:3)
- .position(landed ? CGPoint(x:target.midX,y:target.midY):origin)
+ .position(landed ? CGPoint(x:place.0.midX,y:place.0.midY):origin)
  .animation(.easeOut(duration:0.12).delay(0.31)){view in view.opacity(landed ? 0:1)}
  .onAppear{withAnimation(.timingCurve(0.22,0.68,0.3,1,duration:0.43)){landed=true}}
  }
@@ -683,7 +678,7 @@ struct Panel:View {
  @State private var song:URL? // the panel does not watch the player, so it is told which song is on
  @State var gallery=false
  @ObservedObject var job:Job
- @AppStorage("format") var format="mp3"
+ @AppStorage("format") var format="flac"
  @State var show=false
  @State var mode="video"
  @AppStorage("youtubeFormat") var sound="" // empty: the sound as YouTube has it
@@ -714,9 +709,11 @@ struct Panel:View {
  if notice{
  if done,let fresh=job.saved{Button("Play"){job.dismiss();job.player.loadFile(fresh)}.help("Play the new download. The song you are practicing keeps its speed, loop and marks.").part("fresh")}
  if done,let url=job.videoURL{Button("Open Video"){NSWorkspace.shared.open(url)}.fixedSize().part("video")}
- if !job.detail.isEmpty{Button("Details"){show=true}.popover(isPresented:$show){ScrollView{Text(job.detail).font(.system(size:11,design:.monospaced)).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading)}.padding().frame(width:440,height:240)}.part("details")}
- }else if !job.running && job.link.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty{
- Button("Paste"){if !job.pasteFile(){job.link=pasted()}}.part("paste")
+ if !job.detail.isEmpty{Button("Details"){show=true}.popover(isPresented:$show){ScrollView{Text(job.detail).font(.system(size:11,design:.monospaced)).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading)}.padding().frame(width:440,height:240)}.fixedSize().part("details")}
+ if job.error,let again=job.again{
+ Button(action:again){HStack(spacing:5){Image(systemName:"arrow.clockwise").font(.system(size:12+2*progress,weight:.bold));Text("Retry")}.contentShape(Rectangle())}
+ .fixedSize().help(job.whole ? "Download the missing ones again":"Try again").part("retry")
+ }
  }
  if notice && job.ready{ // there is something to show
  Rectangle().fill(ivory.opacity(0.25)).frame(width:1,height:18).part("rule")
@@ -798,8 +795,8 @@ struct Panel:View {
  if yt{
  SlotSwitch(name:"Download type",choices:[("video","Video"),("audio","Audio Only")],value:$mode,width:160).disabled(job.running).part("type")
  if mode=="audio"{
- FormatMenu(text:Sound.name(sound),width:88){ForEach(Sound.all,id:\.self){f in Button(Sound.name(f)){sound=f}}}
- .help(Sound.help).accessibilityLabel("Format, \(Sound.name(sound))").disabled(job.running).part("format")
+ DropKey(name:"Format",text:Sound.name(sound),choices:Sound.all.map{f in (Sound.name(f),sound==f,{sound=f})},width:92)
+ .help(Sound.help).disabled(job.running).part("format")
  }
  }else{
  HStack(spacing:12){
@@ -807,7 +804,7 @@ struct Panel:View {
  if let file=job.local{
  Text(file.pathExtension.uppercased()).tracking(1).foregroundStyle(ivory).frame(width:100,height:36).glassPanel()
  }else{
- FormatMenu(text:format.uppercased()){ForEach(Sound.formats,id:\.self){f in Button(f.uppercased()){format=f}}}.disabled(job.running)
+ DropKey(name:"Format",text:format.uppercased(),choices:Sound.formats.map{f in (f.uppercased(),format==f,{format=f})}).disabled(job.running)
  }
  }.disabled(!job.canFormat).saturation(job.canFormat || job.local != nil ? 1:0).opacity(job.canFormat || job.local != nil ? 1:0.52).part("format")
  }

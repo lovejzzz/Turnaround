@@ -636,7 +636,7 @@ class Player: ObservableObject {
  guard let file=try? AVAudioFile(forReading:url),file.length>0,
  let buf=AVAudioPCMBuffer(pcmFormat:file.processingFormat,frameCapacity:16384) else{return []}
  let n=65536
- var out=[Float](repeating:0,count:n),base=0
+ var out=[Float](repeating:0,count:n),heard=out,base=0
  let length=Int(file.length)
  while base<length{
  do{try file.read(into:buf)}catch{break}
@@ -645,13 +645,26 @@ class Player: ObservableObject {
  let samples=channels[c]
  for i in 0..<Int(buf.frameLength){
  let k=min(n-1,(base+i)*n/length)
- out[k]=max(out[k],abs(samples[i]))
+ out[k]+=samples[i]*samples[i];heard[k]+=1
  }
  }
  base+=Int(buf.frameLength)
  }
- let peak=max(0.000001,out.max() ?? 1)
- return out.map{sqrt($0/peak)}
+ // How loud it is, not how high the peaks are: in many recordings every peak touches the ceiling, and they would draw one solid block.
+ for k in 0..<n{out[k]=heard[k]>0 ? sqrt(out[k]/heard[k]):0}
+ let top=max(0.000001,stride(from:0,to:n,by:8).map{level(out,$0,$0+8)}.max() ?? 1)
+ let blocks=stride(from:0,to:n,by:32).map{level(out,$0,$0+32)/top}.filter{$0>0.01}.sorted()
+ // the curve fits the song: half of it is higher than half the height, soft songs and loud ones alike
+ let middle=Double(blocks.isEmpty ? 0.5:blocks[blocks.count/2])
+ let curve=Float(min(1.6,max(0.5,log(0.5)/log(min(0.95,middle)))))
+ return out.map{let v=pow($0/top,curve);return v/pow(1+pow(v,8),0.125)} // rounded off below the edge
+ }
+ /// The height of one bar that stands for several samples of the waveform.
+ static func level(_ samples:[Float],_ from:Int,_ to:Int)->Float{
+ guard to>from else{return 0}
+ var sum:Float=0
+ for k in from..<to{sum+=samples[k]*samples[k]}
+ return sqrt(sum/Float(to-from))
  }
 
  var ticket=UUID()
@@ -948,14 +961,14 @@ struct Wave:View,Animatable{
  let x=Double(i)*w/Double(bars)
  let index=min(n-1,Int((start+Double(i)/Double(bars)*span)*Double(n)))
  let end=min(n,max(index+1,Int((start+Double(i+1)/Double(bars)*span)*Double(n))))
- var peak=p.peaks[index..<end].max() ?? 0
+ var peak=Player.level(p.peaks,index,end)
  let oldCount=p.outgoing.count
  if oldCount>0{
  let f=min(1,max(0,(p.handoff*1.22-x/w)/0.22))
  if f<1{
  let a=min(oldCount-1,index*oldCount/n)
  let b=min(oldCount,max(a+1,end*oldCount/n))
- let old=p.outgoing[a..<b].max() ?? 0
+ let old=Player.level(p.outgoing,a,b)
  peak=old+(peak-old)*Float(f*f*(3-2*f))
  }
  }
@@ -1090,15 +1103,8 @@ struct Deck:View {
  VStack(spacing:10){
  HStack(spacing:12*reveal){
  HStack(spacing:12){
- Vinyl(artwork:player.image,wide:wide,angle:player.discAngle,phase:phase)
- .overlay{
- GeometryReader{box in
- PointerSurface{_,pos,end,_ in player.scratch(pos,side:box.size.width,ended:end)}
- .help("Drag the record to scratch")
- }
- }
+ Tray(player:player,size:wide ? 78+20*phase:78,skin:CaseStyle(skin).id)
  .anchorPreference(key:DiscAnchor.self,value:.bounds){$0}.part("record")
- .animation(reduced ? nil:.easeInOut(duration:0.26),value:player.image)
  VStack(alignment:.leading,spacing:4){
  HStack{Circle().fill(fire).frame(width:5,height:5).shadow(color:fire,radius:3);Text(format).font(.system(size:10,weight:.bold,design:.monospaced)).tracking(1.5).foregroundStyle(fire)}.part("kind")
  Text(title).contentTransition(.opacity).animation(reduced ? nil:.easeInOut(duration:0.22),value:title).font(.system(size:17+4*phase,weight:.semibold)).foregroundStyle(ivory).lineLimit(1).help(title).part("title")
@@ -1165,78 +1171,6 @@ struct Deck:View {
  }.font(.system(size:12,weight:.semibold,design:.monospaced)).padding(.horizontal,8)
  transportKeys(true)
  }
- }
-}
-
-// Supersample at the actual Retina display sizes to keep the grooves below Nyquist.
-private enum Pressing {
- static let small=render(78)
- static let large=render(98)
- static func render(_ points:Int)->NSImage{
- let n=points*2
- let rep=NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:n,pixelsHigh:n,bitsPerSample:8,samplesPerPixel:4,hasAlpha:true,isPlanar:false,colorSpaceName:.deviceRGB,bytesPerRow:n*4,bitsPerPixel:32)!
- let pixels=rep.bitmapData!
- let R=Double(points)
- for y in 0..<n {
- for x in 0..<n {
- var rgb=SIMD3<Double>.zero
- var count=0
- for j in 0..<3 {for i in 0..<3{
- let dx=(Double(x)+(Double(i)+0.5)/3-R)/R
- let dy=(Double(y)+(Double(j)+0.5)/3-R)/R
- let r=hypot(dx,dy)
- if r>1{continue}
- count+=1
- let a=atan2(dy,dx),u=a+0.92
- let d=abs(cos(u))
- let warm=pow(d,21)*0.56+pow(d,165)*0.37+pow(d,4)*0.18
- let side=pow(abs(sin(u+0.23)),48)*0.22
- let spill=0.8-0.2*dy
- let light=warm*spill+side
- let phase=r*R*2.72+0.34*sin(45*r)+0.23*sin(89*r)
- let cut=0.55+0.32*cos(phase)+0.13*sin(phase*2)
- let band=1+0.14*sin(109*r)+0.07*cos(167*r)
- var l=7+cut*12+(37+cut*88)*light*band
- if r<0.530 || (0.638...0.661).contains(r) || (0.774...0.793).contains(r) || (0.907...0.925).contains(r) || r>0.956 {
- l=5+light*24
- }
- if abs(r-0.517)<0.006 || abs(r-0.947)<0.005{l=16+light*94}
- if r>0.970{l=6+max(0,cos((r-0.979)*168))*(30+light*103-18*dy)}
- if r<0.477{l=6}
- let hue=max(0,-dy)*0.12
- rgb+=SIMD3(l*(0.96+hue),l,l*(1.07-hue))
- }}
- let k=(y*n+x)*4
- for c in 0..<3{pixels[k+c]=UInt8(clamping:Int(rgb[c]/9))}
- pixels[k+3]=UInt8(count*255/9)
- }}
- let image=NSImage(size:NSSize(width:points,height:points))
- image.addRepresentation(rep);return image
- }
-}
-func prepareStudioDisc(){_ = Pressing.large}
-struct Vinyl:View{
- let artwork:NSImage?
- let wide:Bool
- let angle:Double
- var phase:CGFloat=1
- var size:CGFloat{wide ? 78+20*phase:78}
- var body:some View{
- ZStack{
- Image(nsImage:wide ? Pressing.large:Pressing.small).resizable().interpolation(.high)
- ZStack{
- if let art=artwork{
- Image(nsImage:art).resizable().interpolation(.high).scaledToFill().id(ObjectIdentifier(art)).transition(.opacity)
- }else{
- Color(hex:0xb13b22)
- Image(systemName:"music.note").font(.system(size:16,weight:.black)).foregroundStyle(ivory)
- }
- }.frame(width:size*0.474,height:size*0.474).clipShape(Circle()).rotationEffect(.degrees(angle))
- .overlay(Circle().strokeBorder(ivory.opacity(0.48),lineWidth:0.65))
- .overlay(Circle().inset(by:1.5).stroke(.black.opacity(0.4),lineWidth:0.6))
- Circle().fill(.black).frame(width:size*0.079,height:size*0.079).shadow(color:.black,radius:1,y:0.6)
- Circle().fill(LinearGradient(colors:[.white,ivory,Color(hex:0x796b5a),ivory],startPoint:.topLeading,endPoint:.bottomTrailing)).frame(width:size*0.055,height:size*0.055)
- }.frame(width:size,height:size).shadow(color:.black.opacity(0.9),radius:2,y:1.4)
  }
 }
 

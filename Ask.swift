@@ -101,12 +101,13 @@ extension View{
 struct Deed:Identifiable{
  let title:String,icon:String
  var grave=false,apart=false // apart: a line above it
+ var on:Bool?=nil // one of several settings: the one that is on has a tick
  let act:()->Void
  var id:String{title}
 }
 private final class Pick:ObservableObject{@Published var at:Int?}
 private struct ChoiceList:View{
- let all:[Deed],take:(Deed)->Void
+ let all:[Deed],width:CGFloat,take:(Deed)->Void
  @ObservedObject var pick:Pick
  @Environment(\.caseID) private var skin
  var body:some View{
@@ -117,14 +118,14 @@ private struct ChoiceList:View{
     if c.apart{Rectangle().fill(style.text.opacity(0.16)).frame(height:1).padding(.horizontal,6).padding(.vertical,2)}
     Button{take(c)}label:{
      HStack(spacing:9){
-      Image(systemName:c.icon).font(.system(size:12,weight:.semibold)).frame(width:18)
+      Image(systemName:c.on==nil ? c.icon:"checkmark").font(.system(size:12,weight:.semibold)).frame(width:18).opacity(c.on==false ? 0:1)
       Text(c.title).font(.system(size:13,weight:.semibold)).lineLimit(1)
       Spacer(minLength:14)
      }.foregroundStyle(ink).padding(.horizontal,8).frame(height:32)
      .background(ink.opacity(on ? 0.17:0),in:RoundedRectangle(cornerRadius:3)).contentShape(Rectangle())
-    }.buttonStyle(.plain).onHover{if $0{pick.at=i}else if pick.at==i{pick.at=nil}}
+    }.buttonStyle(.plain).accessibilityAddTraits(c.on==true ? .isSelected:[]).onHover{if $0{pick.at=i}else if pick.at==i{pick.at=nil}}
    }
-  }.padding(4).glassPanel().padding(9).fixedSize().background(Plate(bottom:6)).padding(10)
+  }.padding(4).frame(minWidth:width).glassPanel().padding(9).fixedSize().background(Plate(bottom:6)).padding(10)
   .environment(\.colorScheme,.dark)
  }
 }
@@ -134,17 +135,22 @@ final class ChoicePanel:NSPanel{
  private var monitor:Any?,gone:NSObjectProtocol?,done:()->Void={}
  private let pick=Pick()
  override var canBecomeKey:Bool{true}
- static func show(_ all:[Deed],at point:NSPoint,over window:NSWindow,skin:Int,done:@escaping()->Void){
+ static func show(_ all:[Deed],at point:NSPoint,under key:NSRect?=nil,over window:NSWindow,skin:Int,done:@escaping()->Void){
   open?.shut()
   let p=ChoicePanel(contentRect:.zero,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
   p.isOpaque=false;p.backgroundColor = .clear;p.hasShadow=false;p.isReleasedWhenClosed=false;p.done=done
   p.collectionBehavior=[.fullScreenAuxiliary,.transient]
   let take={[weak p,weak window](c:Deed) in p?.shut();window?.makeKeyAndOrderFront(nil);c.act()}
-  let host=NSHostingView(rootView:ChoiceList(all:all,take:take,pick:p.pick).environment(\.caseID,skin))
+  let host=NSHostingView(rootView:ChoiceList(all:all,width:key?.width ?? 0,take:take,pick:p.pick).environment(\.caseID,skin))
   p.contentView=host;let size=host.fittingSize
   // its corner is at the mouse, unless the screen ends there
   let room=(window.screen ?? NSScreen.main)?.visibleFrame ?? window.frame
-  let x=min(point.x-10,room.maxX-size.width),y=max(point.y+10-size.height,room.minY)
+  var x=min(point.x-10,room.maxX-size.width),y=max(point.y+10-size.height,room.minY)
+  if let key{ // a list that hangs from a key: the glass is right below it, or above when there is no room
+   x=min(key.minX-19,room.maxX-size.width);y=key.minY+5-size.height
+   if y<room.minY{y=key.maxY-5}
+   p.pick.at=all.firstIndex{$0.on==true}
+  }
   p.setFrame(NSRect(x:max(room.minX,x),y:y,width:size.width,height:size.height),display:true)
   window.addChildWindow(p,ordered:.above);open=p;p.makeKeyAndOrderFront(nil)
   p.monitor=NSEvent.addLocalMonitorForEvents(matching:[.leftMouseDown,.rightMouseDown,.otherMouseDown,.scrollWheel,.keyDown]){[weak p] e in
@@ -170,6 +176,37 @@ final class ChoicePanel:NSPanel{
   if let monitor{NSEvent.removeMonitor(monitor)};if let gone{NotificationCenter.default.removeObserver(gone)}
   let back=parent;back?.removeChildWindow(self);orderOut(nil);if NSApp.isActive{back?.makeKey()}
   done()
+ }
+}
+/// A key that shows the setting and opens the list of all of them.
+struct DropKey:View{
+ let name:String,text:String
+ let choices:[(String,Bool,()->Void)]
+ var width:CGFloat=100,height:CGFloat=36
+ @State private var open=false
+ @State private var place=Place()
+ @Environment(\.caseID) private var skin
+ final class Place{weak var view:NSView?}
+ private struct Mark:NSViewRepresentable{
+  let place:Place
+  func makeNSView(context:Context)->NSView{let v=NSView();place.view=v;return v}
+  func updateNSView(_ v:NSView,context:Context){place.view=v}
+ }
+ private func show(){
+  guard let v=place.view,let window=v.window else{return}
+  let key=window.convertToScreen(v.convert(v.bounds,to:nil))
+  open=true
+  ChoicePanel.show(choices.map{c in Deed(title:c.0,icon:"",on:c.1,act:c.2)},at:key.origin,under:key,over:window,skin:skin){open=false}
+ }
+ var body:some View{
+  Button(action:show){
+   HStack(spacing:4){
+    Text(text).tracking(text==text.uppercased() ? 1:0).lineLimit(1);Spacer(minLength:0)
+    Image(systemName:"chevron.down").font(.system(size:10,weight:.bold)).rotationEffect(.degrees(open ? 180:0))
+   }.foregroundStyle(CaseStyle(skin).text).padding(.horizontal,11).frame(width:width,height:height)
+   .background(CaseStyle(skin).text.opacity(open ? 0.1:0)).contentShape(Rectangle())
+  }.buttonStyle(.plain).glassPanel().background(Mark(place:place))
+  .accessibilityElement(children:.ignore).accessibilityLabel(name).accessibilityValue(text).accessibilityAddTraits(.isButton).accessibilityAction(.default,show)
  }
 }
 /// Takes only right-clicks (and clicks with ⌃); everything else goes to what is below.
