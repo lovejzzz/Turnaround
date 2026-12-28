@@ -1079,6 +1079,75 @@ extension Player{
  var title:String{file==nil ? "No song yet" : parts.count>1 ? parts.dropFirst().joined(separator:" - ") : parts[0]}
  var artist:String{file==nil ? "Choose one in the library":parts.count>1 ? parts[0] : "Local file"}
 }
+/// One line. When it is too long for its place it goes by, very slowly, while the music plays. After that it goes on to its beginning and rests.
+struct Crawl:View{
+ let text:String,size:CGFloat,going:Bool
+ @State private var full:CGFloat=0
+ @State private var have:CGFloat=0
+ @Environment(\.accessibilityReduceMotion) private var reduced
+ var body:some View{
+  let long = !reduced && have>0 && full>have+1
+  Text(text).lineLimit(1).contentTransition(.opacity).animation(reduced ? nil:.easeInOut(duration:0.22),value:text).foregroundStyle(.white.opacity(0.72)).opacity(long ? 0:1)
+  .onGeometryChange(for:CGFloat.self){$0.size.width}action:{have=$0}
+  .background{Text(text).lineLimit(1).fixedSize().hidden().onGeometryChange(for:CGFloat.self){$0.size.width}action:{full=$0}}
+  .overlay{if long{Band(text:text,size:size,going:going).allowsHitTesting(false)}}
+  .font(.system(size:size)).accessibilityElement(children:.ignore).accessibilityLabel(text)
+ }
+ /// The system moves the layers, so it costs the app nothing.
+ struct Band:NSViewRepresentable{
+  let text:String,size:CGFloat,going:Bool
+  func makeNSView(context:Context)->Strip{Strip()}
+  func updateNSView(_ v:Strip,context:Context){v.show(text,size);v.going=going}
+ }
+ final class Strip:NSView{
+  static let speed=11.0,hold=3.0,gap=44.0 // points in a second, seconds at the beginning, points between the end and the beginning
+  let band=CALayer(),edge=CAGradientLayer(),words=[CATextLayer(),CATextLayer()]
+  private var text="",size:CGFloat=0,long:CGFloat=0,start:CFTimeInterval?
+  var going=false{didSet{if going != oldValue{steer()}}}
+  private var way:Double{long+Self.gap}
+  private var round:Double{Self.hold+way/Self.speed}
+  override var isFlipped:Bool{true}
+  override init(frame:NSRect){
+   super.init(frame:frame);wantsLayer=true;layer?.addSublayer(band);words.forEach(band.addSublayer)
+   edge.startPoint=CGPoint(x:0,y:0.5);edge.endPoint=CGPoint(x:1,y:0.5);edge.colors=[1,1,1,0].map{CGColor(gray:0,alpha:$0)};layer?.mask=edge
+  }
+  required init?(coder:NSCoder){nil}
+  func show(_ text:String,_ size:CGFloat){
+   guard text != self.text || size != self.size else{return}
+   self.text=text;self.size=size
+   let line=NSAttributedString(string:text,attributes:[.font:NSFont.systemFont(ofSize:size),.foregroundColor:NSColor(white:1,alpha:0.72)])
+   long=ceil(line.size().width);words.forEach{$0.string=line};start=nil;needsLayout=true;steer()
+  }
+  override func layout(){
+   super.layout();CATransaction.begin();CATransaction.setDisableActions(true)
+   let h=bounds.height,w=max(1,bounds.width)
+   band.frame=CGRect(x:0,y:0,width:2*long+Self.gap,height:h)
+   for (i,l) in words.enumerated(){l.frame=CGRect(x:Double(i)*way,y:0,width:long+2,height:h);l.contentsScale=window?.backingScaleFactor ?? 2}
+   edge.frame=bounds;edge.locations=[0,NSNumber(value:min(0.3,12/w)),NSNumber(value:max(0.7,1-16/w)),1]
+   CATransaction.commit()
+  }
+  override func viewDidMoveToWindow(){super.viewDidMoveToWindow();start=nil;needsLayout=true;steer()}
+  override func viewDidChangeBackingProperties(){super.viewDidChangeBackingProperties();needsLayout=true}
+  /// Off it goes, or to the end of this round.
+  private func steer(){
+   guard window != nil else{return}
+   let now=CACurrentMediaTime();var times=Float.infinity
+   if !going{
+    guard let start else{band.removeAllAnimations();edge.removeAllAnimations();return}
+    let u=(now-start)/round
+    if u.truncatingRemainder(dividingBy:1)*round<=Self.hold{self.start=nil;steer();return}
+    times=Float(u.rounded(.up))
+   }else if start==nil || band.animation(forKey:"by")==nil{start=now} // it may have come to rest meanwhile
+   func run(_ l:CALayer,_ path:String,_ values:[Any],_ at:[Double]){
+    let a=CAKeyframeAnimation(keyPath:path);a.values=values;a.keyTimes=at.map{NSNumber(value:$0/round)};a.duration=round;a.repeatCount=times
+    a.beginTime=l.convertTime(start!,from:nil);a.preferredFrameRateRange=CAFrameRateRange(minimum:24,maximum:60,preferred:30);l.add(a,forKey:"by")
+   }
+   run(band,"transform.translation.x",[0,0,-way],[0,Self.hold,round])
+   let open=edge.colors!,shut=[0,1,1,0].map{CGColor(gray:0,alpha:$0)}
+   run(edge,"colors",[open,open,shut,shut,open],[0,Self.hold,Self.hold+1,round-1,round])
+  }
+ }
+}
 struct Deck:View {
  @Environment(\.caseID) private var skin
  private var ivory:Color{CaseStyle(skin).text}
@@ -1108,7 +1177,7 @@ struct Deck:View {
  VStack(alignment:.leading,spacing:4){
  HStack{Circle().fill(fire).frame(width:5,height:5).shadow(color:fire,radius:3);Text(format).font(.system(size:10,weight:.bold,design:.monospaced)).tracking(1.5).foregroundStyle(fire)}.part("kind")
  Text(title).contentTransition(.opacity).animation(reduced ? nil:.easeInOut(duration:0.22),value:title).font(.system(size:17+4*phase,weight:.semibold)).foregroundStyle(ivory).lineLimit(1).help(title).part("title")
- Text(artist).contentTransition(.opacity).animation(reduced ? nil:.easeInOut(duration:0.22),value:artist).foregroundStyle(.white.opacity(0.72)).font(.system(size:12)).lineLimit(1).help(artist).part("artist")
+ Crawl(text:artist,size:12,going:player.isPlaying).help(artist).part("artist")
  }.frame(maxWidth:.infinity,alignment:.leading)
  if phase<0.3{
  HStack(spacing:12){transportKeys(false);MiniGain(p:player).part("gain")}

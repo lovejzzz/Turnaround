@@ -132,7 +132,7 @@ private struct ChoiceList:View{
 /// A small window of its own, so that it can reach over the edge of the app's.
 final class ChoicePanel:NSPanel{
  private(set) static var open:ChoicePanel?
- private var monitor:Any?,gone:NSObjectProtocol?,done:()->Void={}
+ private var monitor:Any?,gone=[NSObjectProtocol](),done:()->Void={}
  private let pick=Pick()
  override var canBecomeKey:Bool{true}
  static func show(_ all:[Deed],at point:NSPoint,under key:NSRect?=nil,over window:NSWindow,skin:Int,done:@escaping()->Void){
@@ -157,6 +157,8 @@ final class ChoicePanel:NSPanel{
    guard let p else{return e}
    if e.type != .keyDown{
     if e.window===p{return e}
+    // two fingers that press a trackpad, or a finger on a mouse, scroll a hair as well: that is no wish to close it
+    if e.type == .scrollWheel{return e.phase.isDisjoint(with:[.ended,.cancelled]) && e.momentumPhase.isDisjoint(with:[.ended,.cancelled]) ? nil:e}
     p.shut();return e.type == .leftMouseDown ? nil:e // a click beside it only closes it
    }
    switch e.keyCode{
@@ -168,12 +170,15 @@ final class ChoicePanel:NSPanel{
    }
    return nil
   }
-  p.gone=NotificationCenter.default.addObserver(forName:NSWindow.didResignKeyNotification,object:p,queue:.main){[weak p] _ in p?.shut()}
+  // It goes when one turns to another app or window. That the window below it is the key one again does not matter.
+  p.gone=[NotificationCenter.default.addObserver(forName:NSWindow.didResignKeyNotification,object:p,queue:.main){[weak p] _ in
+   DispatchQueue.main.async{guard let p,!p.isKeyWindow else{return};if !NSApp.isActive || NSApp.keyWindow != nil && NSApp.keyWindow !== p.parent{p.shut()}}
+  },NotificationCenter.default.addObserver(forName:NSApplication.didResignActiveNotification,object:nil,queue:.main){[weak p] _ in p?.shut()}]
  }
  func shut(){
   guard Self.open===self else{return}
   Self.open=nil
-  if let monitor{NSEvent.removeMonitor(monitor)};if let gone{NotificationCenter.default.removeObserver(gone)}
+  if let monitor{NSEvent.removeMonitor(monitor)};gone.forEach(NotificationCenter.default.removeObserver)
   let back=parent;back?.removeChildWindow(self);orderOut(nil);if NSApp.isActive{back?.makeKey()}
   done()
  }

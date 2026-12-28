@@ -12,7 +12,7 @@ struct Playlist:Codable,Identifiable,Equatable{
  /// Everything, the newest first. It is always there.
  var fixed:Bool{id==Playlist.all}
  var takes:Bool{!fixed} // songs can be put in by hand
- var icon:String{id==Playlist.all ? "square.stack":id==Playlist.stars ? "star.fill":"music.note"}
+ var icon:String{id==Playlist.all ? "square.stack":id==Playlist.stars ? "star":"music.note"}
  /// Songs from the link lie as they do there; what was put in by hand comes after them.
  mutating func add(_ song:String,as code:String?=nil){
   if let code{var o=origin ?? [:];o[song]=code;origin=o}
@@ -36,7 +36,7 @@ final class Playlists:ObservableObject{
  private var begun=[String:String]() // a batch, and the list it goes to
  init(){
   let d=UserDefaults.standard
-  if let data=d.data(forKey:Playlists.key),let all=try? JSONDecoder().decode([Playlist].self,from:data),all.contains(where:{$0.id==Playlist.all}){lists=all.filter{$0.id != "recent"};return} // a trial of 1.72 had one more
+  if let data=d.data(forKey:Playlists.key),let all=try? JSONDecoder().decode([Playlist].self,from:data),all.contains(where:{$0.id==Playlist.all}){lists=all.filter{$0.id != "recent" && !($0.id==Playlist.stars && $0.songs.isEmpty)};return} // a trial of 1.72 had one more
   lists=[Playlist(id:Playlist.all,name:"All Songs")]
   let stars=d.stringArray(forKey:Playlists.starKey) ?? []
   if !stars.isEmpty{lists.append(Playlist(id:Playlist.stars,name:"Favorites",songs:stars.sorted()))}
@@ -54,7 +54,9 @@ final class Playlists:ObservableObject{
   var l=lists[i];act(&l);if l != lists[i]{lists[i]=l;save()}
  }
  func add(_ song:String,to id:String){if self[id]?.takes==true{change(id){$0.add(song)}}}
- func take(_ song:String,from id:String){change(id){l in l.songs.removeAll{$0==song};l.origin?[song]=nil}}
+ func take(_ song:String,from id:String){change(id){l in l.songs.removeAll{$0==song};l.origin?[song]=nil}
+  if id==Playlist.stars,self[id]?.songs.isEmpty==true{delete(id)} // it comes back with the next star
+ }
  /// The song is not in the library any more.
  func forget(_ song:String){for l in lists{take(song,from:l.id)}}
  // MARK: stars
@@ -119,28 +121,32 @@ final class Playlists:ObservableObject{
 /// The cap of a key, made of what the panels of the style are made of.
 struct Cap{
  let id:Int
- let radius:CGFloat,top:Int,low:Int,sheet:Bool // without the sheet it is moulded, from one colour into the other
+ /// The corners go with those of the tray around the keys, which are of 4.
+ static let radius:CGFloat=2
+ /// The edge, as wide above as below: up it catches the light, down it lies in the shade of the panel.
+ static func edge(_ down:Bool)->LinearGradient{LinearGradient(colors:down ? [.black.opacity(0.85),.black.opacity(0.35),.white.opacity(0.22)]:[.white.opacity(0.55),.white.opacity(0.08),.black.opacity(0.42)],startPoint:.top,endPoint:.bottom)}
+ let top:Int,low:Int,sheet:Bool // without the sheet it is moulded, from one colour into the other
  let plate:(Int,Int),ink:Int
  let trim:Int?,gloss:Double
  init(_ skin:Int){
   id=CaseStyle(skin).id
-  func set(_ radius:CGFloat,_ top:Int,_ low:Int,_ sheet:Bool,_ plate:(Int,Int),_ ink:Int,_ trim:Int?,_ gloss:Double)->(CGFloat,Int,Int,Bool,(Int,Int),Int,Int?,Double){(radius,top,low,sheet,plate,ink,trim,gloss)}
-  let v:(CGFloat,Int,Int,Bool,(Int,Int),Int,Int?,Double)
+  func set(_ top:Int,_ low:Int,_ sheet:Bool,_ plate:(Int,Int),_ ink:Int,_ trim:Int?,_ gloss:Double)->(Int,Int,Bool,(Int,Int),Int,Int?,Double){(top,low,sheet,plate,ink,trim,gloss)}
+  let v:(Int,Int,Bool,(Int,Int),Int,Int?,Double)
   switch id{
-  case 1:v=set(8,0x2c808c,0x0b323a,false,(0x1e6470,0x0a2c33),0xffe4ad,nil,0.5)      // teal Bakelite
-  case 6:v=set(8,0xa92535,0x43070f,false,(0x861a28,0x38060c),0xffe3c0,0xc99a4e,0.5)  // wine Bakelite, a brass line
-  case 7:v=set(5,0x35507f,0x14223e,true,(0xc9d2de,0x8590a2),0x17233b,0xb9c6d8,0.25) // engraved enamel, a silver plate
-  case 8:v=set(4,0x8a5227,0x40230f,true,(0xe3bd74,0x9b6f31),0x2c1808,nil,0.12)       // walnut, a brass plate
-  case 9:v=set(9,0xfffaf0,0xe2d1b1,true,(0xfffaf0,0xe9dcc2),0x5b3517,0xc79b48,0.6)   // china with a gold line
-  case 10:v=set(6,0x2a6552,0x0d2a22,true,(0x16382e,0x0a1c17),0xb9f7de,0xb08c4c,0.15) // green dial, brass, luminous writing
-  case 11:v=set(7,0xff842f,0xcf4303,false,(0xf6efe4,0xd9cdbc),0x2b1c12,nil,0.35)     // orange plastic, a white plate
-  case 12:v=set(4,0x24201f,0x040404,false,(0x171413,0x040404),0xffdc8c,nil,0.45)     // black lacquer mended with gold
-  case 13:v=set(6,0xbfe6ea,0x6fa9b0,true,(0xc3e4e8,0x86b9bf),0x0f3038,nil,0.55)      // ice
-  case 14:v=set(2,0x55524f,0x1f1d1c,true,(0x4a4744,0x1c1a19),0xffebca,nil,0.1)       // graphite with ribs
-  case 15:v=set(3,0xa4583c,0x4a2013,true,(0xf7ecd3,0xd6c39c),0x3d1d10,0xe09a74,0.2)  // copper, an ivory plate as on the knob
-  default:v=set(3,0xd6cbbd,0x8f8375,true,(0xcfc4b6,0x978b7d),0x241d17,nil,0.12)      // brushed titanium
+  case 1:v=set(0x2c808c,0x0b323a,false,(0x1e6470,0x0a2c33),0xffe4ad,nil,0.5)      // teal Bakelite
+  case 6:v=set(0xa92535,0x43070f,false,(0x861a28,0x38060c),0xffe3c0,0xc99a4e,0.5)  // wine Bakelite, a brass line
+  case 7:v=set(0x35507f,0x14223e,true,(0xc9d2de,0x8590a2),0x17233b,0xb9c6d8,0.25) // engraved enamel, a silver plate
+  case 8:v=set(0x8a5227,0x40230f,true,(0xe3bd74,0x9b6f31),0x2c1808,nil,0.12)       // walnut, a brass plate
+  case 9:v=set(0xfffaf0,0xe2d1b1,true,(0xfffaf0,0xe9dcc2),0x5b3517,0xc79b48,0.6)   // china with a gold line
+  case 10:v=set(0x2a6552,0x0d2a22,true,(0x16382e,0x0a1c17),0xb9f7de,0xb08c4c,0.15) // green dial, brass, luminous writing
+  case 11:v=set(0xff842f,0xcf4303,false,(0xf6efe4,0xd9cdbc),0x2b1c12,nil,0.35)     // orange plastic, a white plate
+  case 12:v=set(0x24201f,0x040404,false,(0x171413,0x040404),0xffdc8c,nil,0.45)     // black lacquer mended with gold
+  case 13:v=set(0xbfe6ea,0x6fa9b0,true,(0xc3e4e8,0x86b9bf),0x0f3038,nil,0.55)      // ice
+  case 14:v=set(0x55524f,0x1f1d1c,true,(0x4a4744,0x1c1a19),0xffebca,nil,0.1)       // graphite with ribs
+  case 15:v=set(0xa4583c,0x4a2013,true,(0xf7ecd3,0xd6c39c),0x3d1d10,0xe09a74,0.2)  // copper, an ivory plate as on the knob
+  default:v=set(0xd6cbbd,0x8f8375,true,(0xcfc4b6,0x978b7d),0x241d17,nil,0.12)      // brushed titanium
   }
-  (radius,top,low,sheet,plate,ink,trim,gloss)=v
+  (top,low,sheet,plate,ink,trim,gloss)=v
  }
  /// The material, with light from above.
  @ViewBuilder func body(_ dim:Double=0)->some View{
@@ -202,17 +208,16 @@ struct ListKeyFace:View{
  var pressed=false,aimed=false,naming=false
  @Environment(\.caseID) private var skin
  var body:some View{
-  let cap=Cap(skin),scale=side/74,plate=(side*0.28).rounded(),shape=RoundedRectangle(cornerRadius:cap.radius*scale),down=on || pressed
+  let cap=Cap(skin),scale=side/74,plate=(side*0.28).rounded(),shape=RoundedRectangle(cornerRadius:Cap.radius),down=on || pressed
   let own=[Playlist.all,Playlist.stars].contains(list.id) || picture==nil
   ZStack(alignment:.bottom){
    ZStack{
     if own{
      cap.body(on ? 0:0.05)
-     let ink=list.id==Playlist.stars ? Color(hex:0xffce68):cap.sheet && ![7,8,10,14,15].contains(cap.id) || cap.id==9 ? Color(hex:cap.ink):CaseStyle(skin).text
+     let ink=cap.sheet && ![7,8,10,14,15].contains(cap.id) || cap.id==9 ? Color(hex:cap.ink):CaseStyle(skin).text
      let light=[3,9,13].contains(cap.id)
      Image(systemName:list.icon).font(.system(size:24*scale,weight:.semibold)).foregroundStyle(ink)
-      .shadow(color:light ? .white.opacity(list.id==Playlist.stars ? 0:0.7):.black.opacity(0.8),radius:0.4,y:0.8)
-      .shadow(color:list.id==Playlist.stars && light ? .black.opacity(0.55):.clear,radius:1,y:0.5)
+      .shadow(color:light ? .white.opacity(0.7):.black.opacity(0.8),radius:0.4,y:0.8)
     }else if let picture{Color.clear.overlay{Image(nsImage:picture).resizable().interpolation(.high).scaledToFill()}.clipped()}
     LinearGradient(stops:[.init(color:.white.opacity(cap.gloss),location:0),.init(color:.white.opacity(cap.gloss*0.25),location:0.42),.init(color:.clear,location:0.44)],startPoint:.top,endPoint:.bottom).opacity(down ? 0.35:0.75)
     if !own,!on{Color.black.opacity(0.16)}
@@ -236,9 +241,7 @@ struct ListKeyFace:View{
    }.frame(width:side,height:plate).overlay(alignment:.top){Rectangle().fill(.black.opacity(0.75)).frame(height:0.8).offset(y:-0.8)}
   }.frame(width:side,height:side).clipShape(shape)
   .overlay{if let trim=cap.trim{shape.inset(by:1.6).stroke(Color(hex:trim).opacity(0.85),lineWidth:0.8)}}
-  .overlay{ // the edge: up it catches the light, down it lies in the shade of the panel
-   shape.strokeBorder(LinearGradient(colors:down ? [.black.opacity(0.85),.black.opacity(0.35),.white.opacity(0.22)]:[.white.opacity(0.7),.white.opacity(0.08),.black.opacity(0.6)],startPoint:.top,endPoint:.bottom),lineWidth:1)
-  }
+  .overlay{shape.strokeBorder(Cap.edge(down),lineWidth:1)}
   .overlay(alignment:.top){if down{LinearGradient(colors:[.black.opacity(0.62),.clear],startPoint:.top,endPoint:.bottom).frame(height:8*scale).clipShape(shape)}}
   .overlay{if aimed{shape.fill(CaseStyle(skin).glow.opacity(0.28)).overlay(shape.strokeBorder(CaseStyle(skin).glow,lineWidth:2))}}
   .compositingGroup().shadow(color:.black.opacity(down ? 0:0.75),radius:1.2,y:1.4).offset(y:down ? 0.8:0)
@@ -354,6 +357,7 @@ struct ListKeys:View{
          .onChange(of:writing){player.typing=writing;if !writing,naming==l.id{named()}}
         }
        }
+       .background{if naming==l.id{Elsewhere(act:named)}}
        .opacity(moved==l.id ? 0.25:haul.song && !l.takes ? 0.5:1)
        .contentShape(Rectangle())
        .gesture(DragGesture(minimumDistance:0,coordinateSpace:.named("shelf"))
@@ -365,8 +369,12 @@ struct ListKeys:View{
          }
          haul.move(g.location,lists,reduced:reduced){scroll(reader,$0)}
         }
-        .onEnded{_ in
-         if haul.load != nil{haul.drop(lists)}else if pressed==l.id{lists.current=l.id}
+        .onEnded{g in
+         if haul.load != nil{haul.drop(lists)}else if pressed==l.id{
+          lists.current=l.id
+          // a click on the name is for another one
+          if !l.fixed,(g.location.y-haul.bank.minY).truncatingRemainder(dividingBy:side+3)>side-(side*0.28).rounded(){rename(l)}
+         }
          pressed=nil
         },including:naming==l.id ? .subviews:.all)
        .choices(deeds(l))
@@ -378,7 +386,7 @@ struct ListKeys:View{
      }.onGeometryChange(for:CGRect.self){$0.frame(in:.named("shelf"))}action:{haul.bank=$0;haul.side=side}
      .padding(.bottom,1)
     }
-    .frame(maxHeight:.infinity).clipShape(RoundedRectangle(cornerRadius:cap.radius*side/74))
+    .frame(maxHeight:.infinity).clipShape(RoundedRectangle(cornerRadius:Cap.radius))
     .onGeometryChange(for:CGRect.self){$0.frame(in:.named("shelf"))}action:{haul.rack=$0}
     .part("keys")
     .onChange(of:lists.current){withAnimation(reduced ? nil:.easeInOut(duration:0.25)){reader.scrollTo(lists.current)}}
@@ -394,7 +402,7 @@ struct ListKeys:View{
      }.buttonStyle(AddKey(cap:cap,height:wide ? 22:17)).help("New playlist").accessibilityLabel("New playlist").part("newlist")
     }
    }
-  }.padding(4).frame(width:Self.width(wide)).frame(maxHeight:.infinity).glassPanel().part("rack")
+  }.padding(4).frame(width:Self.width(wide)).frame(maxHeight:.infinity).background{Color.clear.glassPanel()}.part("rack") // behind the keys, so that its light does not fall below them
  }
  /// One row on, up or down.
  private func scroll(_ reader:ScrollViewProxy,_ down:Bool){
@@ -405,13 +413,35 @@ struct ListKeys:View{
  }
 }
 extension Notification.Name{static let haulScroll=Notification.Name("Turnaround.haulScroll")}
+/// Tells of a click anywhere but on this place. The click goes on to what it was meant for.
+private struct Elsewhere:NSViewRepresentable{
+ let act:()->Void
+ final class Spot:NSView{
+  var act:()->Void={},monitor:Any?,gone:NSObjectProtocol?
+  override func hitTest(_ point:NSPoint)->NSView?{nil}
+  override func viewDidMoveToWindow(){
+   super.viewDidMoveToWindow();end();guard window != nil else{return}
+   monitor=NSEvent.addLocalMonitorForEvents(matching:[.leftMouseDown,.rightMouseDown,.otherMouseDown]){[weak self] e in
+    if let self,e.window !== self.window || !self.bounds.contains(self.convert(e.locationInWindow,from:nil)){self.act()}
+    return e
+   }
+   gone=NotificationCenter.default.addObserver(forName:NSApplication.didResignActiveNotification,object:nil,queue:.main){[weak self] _ in self?.act()}
+  }
+  func end(){if let monitor{NSEvent.removeMonitor(monitor)};if let gone{NotificationCenter.default.removeObserver(gone)};monitor=nil;gone=nil}
+  deinit{end()}
+ }
+ func makeNSView(context:Context)->Spot{let v=Spot();v.act=act;return v}
+ func updateNSView(_ v:Spot,context:Context){v.act=act}
+ static func dismantleNSView(_ v:Spot,coordinator:()){v.end()}
+}
 private struct AddKey:ButtonStyle{
  let cap:Cap,height:CGFloat
  func makeBody(configuration:Configuration)->some View{
-  let down=configuration.isPressed,shape=RoundedRectangle(cornerRadius:min(cap.radius,height/2.6))
+  let down=configuration.isPressed,shape=RoundedRectangle(cornerRadius:Cap.radius)
   configuration.label.foregroundStyle(Color(hex:cap.ink)).frame(maxWidth:.infinity).frame(height:height)
   .background(LinearGradient(colors:[Color(hex:cap.plate.0),Color(hex:cap.plate.1)],startPoint:.top,endPoint:.bottom)).clipShape(shape)
-  .overlay(shape.strokeBorder(LinearGradient(colors:down ? [.black.opacity(0.8),.white.opacity(0.2)]:[.white.opacity(0.6),.black.opacity(0.6)],startPoint:.top,endPoint:.bottom),lineWidth:1))
-  .shadow(color:.black.opacity(down ? 0:0.7),radius:1.2,y:1.2).offset(y:down ? 0.8:0).contentShape(Rectangle())
+  .overlay(shape.strokeBorder(Cap.edge(down),lineWidth:1))
+  .compositingGroup().shadow( // as one piece, or the edge throws a shadow into the key
+   color:.black.opacity(down ? 0:0.7),radius:1.2,y:1.2).offset(y:down ? 0.8:0).contentShape(Rectangle())
  }
 }
