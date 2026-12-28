@@ -169,7 +169,7 @@ class Job: ObservableObject {
  }()
  DispatchQueue.main.async{
  self.adding=false
- if let result{Library.takeBack(result);if let name=Places.named(result){Playlists.shared.arrive(name)};library.refresh()}
+ if let result{Library.takeBack(result);library.refresh()}
  guard self.local==source else{return}
  self.added=result
  if result==nil{self.error=true;self.status="Couldn’t add this file. Check the audio and available space."}
@@ -223,7 +223,7 @@ class Job: ObservableObject {
  let chunk=String(decoding:data,as:UTF8.self)
  log=String((log+chunk).suffix(16000))
  let lines=(rest+chunk).components(separatedBy:"\n");rest=lines.last!
- for line in lines.dropLast() where line.hasPrefix("@local "){let name=String(line.dropFirst(7));Library.takeBack(Places.file(name));DispatchQueue.main.async{Playlists.shared.arrive(name)}}
+ for line in lines.dropLast() where line.hasPrefix("@local "){Library.takeBack(Places.file(String(line.dropFirst(7))))}
  n+=chunk.components(separatedBy:"Downloaded \"").count-1
  let phase=log.components(separatedBy:"\n").dropLast().last(where:{$0.hasPrefix("@stage ")}).map{String($0.dropFirst(7))}
  let message=n>0 && phase.flatMap(TapeProgress.percentage)==nil ? "Downloaded \(n) so far, processing…" : phase ?? "Reading track info…"

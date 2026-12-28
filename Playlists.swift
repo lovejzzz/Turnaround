@@ -2,17 +2,17 @@ import SwiftUI
 
 /// A list of songs, by the names the library knows them by.
 struct Playlist:Codable,Identifiable,Equatable{
- static let recent="recent",all="all",stars="favorites"
+ static let all="all",stars="favorites"
  var id=UUID().uuidString
  var name:String
  var songs=[String]()
  /// For a list that came from a link: the link, its songs in their order there, and which file is which of them.
  var link:String?,order:[String]?,origin:[String:String]?
  var picture:String?
- /// These two are always there.
- var fixed:Bool{id==Playlist.recent || id==Playlist.all}
+ /// Everything, the newest first. It is always there.
+ var fixed:Bool{id==Playlist.all}
  var takes:Bool{!fixed} // songs can be put in by hand
- var icon:String{id==Playlist.recent ? "clock":id==Playlist.all ? "square.stack":id==Playlist.stars ? "star.fill":"music.note"}
+ var icon:String{id==Playlist.all ? "square.stack":id==Playlist.stars ? "star.fill":"music.note"}
  /// Songs from the link lie as they do there; what was put in by hand comes after them.
  mutating func add(_ song:String,as code:String?=nil){
   if let code{var o=origin ?? [:];o[song]=code;origin=o}
@@ -30,14 +30,14 @@ struct Batch{let id=UUID().uuidString;let name:String,link:String,picture:String
 
 final class Playlists:ObservableObject{
  static let shared=Playlists()
- private static let key="playlists",starKey="goldStars",keep=50
+ private static let key="playlists",starKey="goldStars"
  @Published private(set) var lists:[Playlist]
- @Published var current=Playlist.recent
+ @Published var current=Playlist.all
  private var begun=[String:String]() // a batch, and the list it goes to
  init(){
   let d=UserDefaults.standard
-  if let data=d.data(forKey:Playlists.key),let all=try? JSONDecoder().decode([Playlist].self,from:data),all.contains(where:{$0.id==Playlist.recent}),all.contains(where:{$0.id==Playlist.all}){lists=all;return}
-  lists=[Playlist(id:Playlist.recent,name:"Recent"),Playlist(id:Playlist.all,name:"All Songs")]
+  if let data=d.data(forKey:Playlists.key),let all=try? JSONDecoder().decode([Playlist].self,from:data),all.contains(where:{$0.id==Playlist.all}){lists=all.filter{$0.id != "recent"};return} // a trial of 1.72 had one more
+  lists=[Playlist(id:Playlist.all,name:"All Songs")]
   let stars=d.stringArray(forKey:Playlists.starKey) ?? []
   if !stars.isEmpty{lists.append(Playlist(id:Playlist.stars,name:"Favorites",songs:stars.sorted()))}
  }
@@ -53,14 +53,6 @@ final class Playlists:ObservableObject{
   guard let i=at(id) else{return}
   var l=lists[i];act(&l);if l != lists[i]{lists[i]=l;save()}
  }
- /// The first time, the newest songs of the library are the recent ones.
- func meet(_ library:[Entry]){
-  guard !library.isEmpty,!UserDefaults.standard.bool(forKey:"playlistsBegun") else{return}
-  UserDefaults.standard.set(true,forKey:"playlistsBegun")
-  change(Playlist.recent){l in for e in library.prefix(25) where !l.songs.contains(e.name){l.songs.append(e.name)}}
- }
- /// A single song came in.
- func arrive(_ song:String){change(Playlist.recent){l in l.songs.removeAll{$0==song};l.songs.insert(song,at:0);l.songs=Array(l.songs.prefix(Playlists.keep))}}
  func add(_ song:String,to id:String){if self[id]?.takes==true{change(id){$0.add(song)}}}
  func take(_ song:String,from id:String){change(id){l in l.songs.removeAll{$0==song};l.origin?[song]=nil}}
  /// The song is not in the library any more.
@@ -69,7 +61,7 @@ final class Playlists:ObservableObject{
  func starred(_ song:String)->Bool{self[Playlist.stars]?.songs.contains(song)==true}
  func star(_ song:String){
   if starred(song){take(song,from:Playlist.stars);return}
-  if at(Playlist.stars)==nil{ // the first star makes the list, right after the two that are always there
+  if at(Playlist.stars)==nil{ // the first star makes the list, right after the one that is always there
    lists.insert(Playlist(id:Playlist.stars,name:"Favorites"),at:lists.prefix(while:\.fixed).count)
   }
   add(song,to:Playlist.stars)
@@ -85,7 +77,7 @@ final class Playlists:ObservableObject{
  func delete(_ id:String){
   guard let i=at(id),!lists[i].fixed else{return}
   if let p=lists[i].picture{try? fm.removeItem(atPath:p)}
-  lists.remove(at:i);if current==id{current=Playlist.recent};save()
+  lists.remove(at:i);if current==id{current=Playlist.all};save()
  }
  func move(_ id:String,to b:Int,saving:Bool=true){
   guard let a=at(id),lists.indices.contains(b),a != b else{return}
@@ -211,7 +203,7 @@ struct ListKeyFace:View{
  @Environment(\.caseID) private var skin
  var body:some View{
   let cap=Cap(skin),scale=side/74,plate=(side*0.28).rounded(),shape=RoundedRectangle(cornerRadius:cap.radius*scale),down=on || pressed
-  let own=[Playlist.recent,Playlist.all,Playlist.stars].contains(list.id) || picture==nil
+  let own=[Playlist.all,Playlist.stars].contains(list.id) || picture==nil
   ZStack(alignment:.bottom){
    ZStack{
     if own{

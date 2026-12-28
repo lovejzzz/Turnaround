@@ -52,7 +52,7 @@ class Library:ObservableObject{
  self.looking=false
  let list=list.filter(Library.belongs) // it may have been taken out while this was looking
  if self.again{self.again=false;self.entries=list;self.refresh();return}
- self.entries=list;Playlists.shared.meet(list)
+ self.entries=list
  Player.warm(list.map{$0.src})
  self.dressNext(list.filter{!$0.cover.isEmpty && UserDefaults.standard.string(forKey:"icon."+$0.name) != $0.stamp}[...],tag)
  }
@@ -202,7 +202,7 @@ struct Shelf:View{
  ListKeys(lists:lists,haul:haul,library:library,wide:wide,searching:!words.isEmpty,player:player,picture:picture){ending=$0;parting=true}
  Group{
  if visible.isEmpty{
- Text(!words.isEmpty ? "No matches":list.id==Playlist.stars ? "No favorites yet":list.takes ? "Drag songs here":list.id==Playlist.recent ? "What you download lands here":"No songs yet").font(.system(size:12)).foregroundStyle(ivory.opacity(0.72)).frame(maxWidth:.infinity,maxHeight:.infinity)
+ Text(!words.isEmpty ? "No matches":list.id==Playlist.stars ? "No favorites yet":list.takes ? "Drag songs here":"What you download lands here").font(.system(size:12)).foregroundStyle(ivory.opacity(0.72)).frame(maxWidth:.infinity,maxHeight:.infinity)
  }else{
  ScrollView(.vertical){rows(visible)}.id(words.isEmpty ? list.id:"search")
  }
