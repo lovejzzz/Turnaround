@@ -25,8 +25,7 @@ private struct AskCheck:View{
  var body:some View{
   Button{on.toggle();check.value.wrappedValue=on}label:{
    HStack(spacing:10){
-    Image(systemName:"checkmark").font(.system(size:11,weight:.heavy)).foregroundStyle(CaseStyle(skin).glow).opacity(on ? 1:0)
-     .frame(width:20,height:20).glassPanel()
+    Tick(mark:on ? .on:.off,side:17)
     VStack(alignment:.leading,spacing:1){
      Text(check.title).font(.system(size:13,weight:.bold))
      ZStack(alignment:.leading){ // both, so that nothing moves
@@ -44,23 +43,22 @@ private struct AskKey:ButtonStyle{
  @Environment(\.accessibilityReduceMotion) private var reduced
  func makeBody(configuration:Configuration)->some View{
   let down=configuration.isPressed
-  return configuration.label.font(.system(size:14,weight:.semibold)).lineLimit(1).foregroundStyle(ink).frame(maxWidth:.infinity).frame(height:38)
-  .glassPanel().overlay(RoundedRectangle(cornerRadius:4).fill(.white.opacity(down ? 0.1:0)).allowsHitTesting(false))
-  .offset(y:down ? 0.8:0).contentShape(Rectangle()).animation(reduced ? nil:.easeOut(duration:0.08),value:down)
+  return configuration.label.environment(\.keyCap,8.8).minimumScaleFactor(0.75).foregroundStyle(ink).padding(.horizontal,10).frame(maxWidth:.infinity).frame(height:33).offset(y:down ? 0.7:0)
+  .background(LowFace(down:down)).padding(2.5).glassPanel().contentShape(Rectangle()).animation(reduced ? nil:.easeOut(duration:0.08),value:down)
  }
 }
 private struct AskSheet:View{
  let ask:Ask,close:()->Void
  @Environment(\.caseID) private var skin
  @ViewBuilder private func key(_ a:Ask.Answer)->some View{
-  let button=Button{close();a.act()}label:{Text(a.title)}.help(a.help)
+  let button=Button{close();a.act()}label:{Word(a.title)}.help(a.help)
   switch a.kind{
-  case .main:button.buttonStyle(GraphiteDownload(hovered:false,ready:true,running:false)).keyboardShortcut(.defaultAction)
+  case .main:button.buttonStyle(MainKey()).keyboardShortcut(.defaultAction)
   case .plain:button.buttonStyle(AskKey(ink:CaseStyle(skin).text))
   case .grave:button.buttonStyle(AskKey(ink:Color(hex:0xff7a66)))
   }
  }
- private var cancel:some View{Button("Cancel",action:close).buttonStyle(AskKey(ink:CaseStyle(skin).text)).keyboardShortcut(.cancelAction)}
+ private var cancel:some View{Button(action:close){Word("Cancel")}.buttonStyle(AskKey(ink:CaseStyle(skin).text)).keyboardShortcut(.cancelAction)}
  var body:some View{
   VStack(spacing:14){
    VStack(spacing:5){
@@ -191,6 +189,7 @@ struct DropKey:View{
  @State private var open=false
  @State private var place=Place()
  @Environment(\.caseID) private var skin
+ @Environment(\.isEnabled) private var enabled
  final class Place{weak var view:NSView?}
  private struct Mark:NSViewRepresentable{
   let place:Place
@@ -206,11 +205,11 @@ struct DropKey:View{
  var body:some View{
   Button(action:show){
    HStack(spacing:4){
-    Text(text).tracking(text==text.uppercased() ? 1:0).lineLimit(1);Spacer(minLength:0)
+    Word(text,cap:8.2).minimumScaleFactor(0.8);Spacer(minLength:0)
     Image(systemName:"chevron.down").font(.system(size:10,weight:.bold)).rotationEffect(.degrees(open ? 180:0))
-   }.foregroundStyle(CaseStyle(skin).text).padding(.horizontal,11).frame(width:width,height:height)
-   .background(CaseStyle(skin).text.opacity(open ? 0.1:0)).contentShape(Rectangle())
-  }.buttonStyle(.plain).glassPanel().background(Mark(place:place))
+   }.foregroundStyle(CaseStyle(skin).text.opacity(enabled ? 1:0.5)).padding(.horizontal,11).frame(width:width,height:height)
+   .background(LowFace(down:open).padding(2.5)).contentShape(Rectangle())
+  }.buttonStyle(Bare()).glassPanel().background(Mark(place:place))
   .accessibilityElement(children:.ignore).accessibilityLabel(name).accessibilityValue(text).accessibilityAddTraits(.isButton).accessibilityAction(.default,show)
  }
 }

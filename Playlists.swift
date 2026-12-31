@@ -139,8 +139,8 @@ struct Cap{
   case 8:v=set(0x8a5227,0x40230f,true,(0xe3bd74,0x9b6f31),0x2c1808,nil,0.12)       // walnut, a brass plate
   case 9:v=set(0xfffaf0,0xe2d1b1,true,(0xfffaf0,0xe9dcc2),0x5b3517,0xc79b48,0.6)   // china with a gold line
   case 10:v=set(0x2a6552,0x0d2a22,true,(0x16382e,0x0a1c17),0xb9f7de,0xb08c4c,0.15) // green dial, brass, luminous writing
-  case 11:v=set(0xff842f,0xcf4303,false,(0xf6efe4,0xd9cdbc),0x2b1c12,nil,0.35)     // orange plastic, a white plate
-  case 12:v=set(0x24201f,0x040404,false,(0x171413,0x040404),0xffdc8c,nil,0.45)     // black lacquer mended with gold
+  case 11:v=set(0xdc6431,0xb5451d,false,(0xf6efe4,0xd9cdbc),0x2b1c12,nil,0.35)     // orange plastic, a white plate
+  case 12:v=set(0x322d2e,0x171415,false,(0x2c2829,0x181516),0xffdc8c,nil,0.45)     // black lacquer mended with gold
   case 13:v=set(0xbfe6ea,0x6fa9b0,true,(0xc3e4e8,0x86b9bf),0x0f3038,nil,0.55)      // ice
   case 14:v=set(0x55524f,0x1f1d1c,true,(0x4a4744,0x1c1a19),0xffebca,nil,0.1)       // graphite with ribs
   case 15:v=set(0xa4583c,0x4a2013,true,(0xf7ecd3,0xd6c39c),0x3d1d10,0xe09a74,0.2)  // copper, an ivory plate as on the knob
@@ -149,26 +149,46 @@ struct Cap{
   (top,low,sheet,plate,ink,trim,gloss)=v
  }
  /// The material, with light from above.
- @ViewBuilder func body(_ dim:Double=0)->some View{
+ @ViewBuilder func body(_ dim:Double=0,_ key:String="")->some View{
   ZStack{
    if sheet{
     Stock.sheet(id).resizable(resizingMode:.tile).interpolation(.high)
     LinearGradient(colors:[.white.opacity(0.2),.white.opacity(0.03),.black.opacity(0.3)],startPoint:.top,endPoint:.bottom)
    }else{LinearGradient(colors:[Color(hex:top),Color(hex:low)],startPoint:.top,endPoint:.bottom)}
-   if id==12{Crack().stroke(LinearGradient(colors:[Color(hex:0xfff0b8),Color(hex:0xb27c2a),Color(hex:0xffe09a)],startPoint:.topLeading,endPoint:.bottomTrailing),lineWidth:0.9)}
-   if id==14{HStack(spacing:3){ForEach(0..<3,id:\.self){_ in Rectangle().fill(.black.opacity(0.45)).frame(width:1).shadow(color:.white.opacity(0.3),radius:0,x:0.7)}}.padding(.vertical,5).frame(maxWidth:.infinity,alignment:.trailing).padding(.trailing,5)}
+   if id==12{Mended(key:key)}
+   // light from above and the left, soft and without a line anywhere
+   LinearGradient(colors:[.white.opacity(gloss*0.3),.clear,.black.opacity(0.1)],startPoint:.topLeading,endPoint:.bottomTrailing)
    Color.black.opacity(dim)
   }
  }
 }
-/// Where the lacquer broke.
-private struct Crack:Shape{
- func path(in r:CGRect)->Path{
-  Path{p in
-   func at(_ x:CGFloat,_ y:CGFloat)->CGPoint{CGPoint(x:r.minX+x*r.width,y:r.minY+y*r.height)}
-   p.move(to:at(0,0.2));p.addLine(to:at(0.13,0.27));p.addLine(to:at(0.2,0.17));p.addLine(to:at(0.33,0.1));p.addLine(to:at(0.37,0))
-   p.move(to:at(0.13,0.27));p.addLine(to:at(0.17,0.4));p.addLine(to:at(0.09,0.52))
-   p.move(to:at(1,0.62));p.addLine(to:at(0.88,0.67));p.addLine(to:at(0.8,0.8))
+/// Where the lacquer broke. No two keys broke alike, and each stays as it is.
+private struct Mended:View{
+ let key:String
+ private static let ways:[[[(CGFloat,CGFloat)]]]=[
+  [[(0.70,0),(0.74,0.13),(0.69,0.22),(0.80,0.36),(0.86,0.52),(1,0.60)],[(0.80,0.36),(0.90,0.31)]],
+  [[(0,0.70),(0.10,0.64),(0.15,0.73),(0.24,0.80),(0.27,1)],[(0.15,0.73),(0.12,0.86)],[(1,0.12),(0.93,0.17),(0.90,0.10),(0.84,0)]],
+  [[(0.16,0),(0.20,0.16),(0.13,0.29),(0.17,0.45),(0.10,0.62),(0.14,0.80),(0.08,1)],[(0.13,0.29),(0.05,0.34)]],
+  [[(1,0.30),(0.90,0.36),(0.86,0.50),(0.90,0.66),(0.80,0.82),(0.82,1)],[(0.90,0.66),(1,0.74)]],
+  [[(0.42,1),(0.35,0.90),(0.24,0.86),(0.13,0.74),(0,0.72)],[(0.24,0.86),(0.20,0.95)]]
+ ]
+ var body:some View{
+  let n=Int(key.utf8.reduce(UInt32(2166136261)){($0^UInt32($1)) &* 16777619}>>9),flip=n/5%2==1
+  Canvas{c,s in
+   for (w,way) in Self.ways[n%5].enumerated(){
+    let p=way.map{CGPoint(x:(flip ? 1-$0.0:$0.0)*s.width,y:$0.1*s.height)}
+    var gold=Path(),light=Path()
+    for i in 0..<(p.count-1){ // bent a little, and laid on by hand: here more of it, there less
+     let a=p[max(0,i-1)],b=p[i],d=p[i+1],e=p[min(p.count-1,i+2)]
+     for j in 0..<14{
+      let t=CGFloat(j)/14,u=t*t,v=u*t
+      func at(_ a:CGFloat,_ b:CGFloat,_ d:CGFloat,_ e:CGFloat)->CGFloat{let q=(2*b+(d-a)*t),r=(2*a-5*b+4*d-e)*u,z=(3*b-a-3*d+e)*v;return (q+r+z)/2}
+      let x=at(a.x,b.x,d.x,e.x),y=at(a.y,b.y,d.y,e.y),k=CGFloat(i)+t,r=0.42+0.13*sin(k*2.3+CGFloat(n%7+w))+0.09*sin(k*5.9+1)
+      gold.addEllipse(in:CGRect(x:x-r,y:y-r,width:2*r,height:2*r));light.addEllipse(in:CGRect(x:x-r*0.4-0.1,y:y-r*0.4-0.18,width:r*0.8,height:r*0.8))
+     }
+    }
+    c.fill(gold,with:.color(Color(hex:0x7d5e30)));c.fill(light,with:.color(Color(hex:0xc9a45a).opacity(0.7)))
+   }
   }
  }
 }
@@ -213,13 +233,13 @@ struct ListKeyFace:View{
   ZStack(alignment:.bottom){
    ZStack{
     if own{
-     cap.body(on ? 0:0.05)
-     let ink=cap.sheet && ![7,8,10,14,15].contains(cap.id) || cap.id==9 ? Color(hex:cap.ink):CaseStyle(skin).text
-     let light=[3,9,13].contains(cap.id)
+     cap.body(on ? 0:0.05,list.id)
+     let ink=cap.sheet && ![7,8,10,14,15].contains(cap.id) || [9,11].contains(cap.id) ? Color(hex:cap.ink):CaseStyle(skin).text
+     let light=[3,9,11,13].contains(cap.id)
      Image(systemName:list.icon).font(.system(size:24*scale,weight:.semibold)).foregroundStyle(ink)
-      .shadow(color:light ? .white.opacity(0.7):.black.opacity(0.8),radius:0.4,y:0.8)
+      .shadow(color:light ? .white.opacity(cap.id==11 ? 0.3:0.7):.black.opacity(0.8),radius:0.4,y:0.8)
     }else if let picture{Color.clear.overlay{Image(nsImage:picture).resizable().interpolation(.high).scaledToFill()}.clipped()}
-    LinearGradient(stops:[.init(color:.white.opacity(cap.gloss),location:0),.init(color:.white.opacity(cap.gloss*0.25),location:0.42),.init(color:.clear,location:0.44)],startPoint:.top,endPoint:.bottom).opacity(down ? 0.35:0.75)
+    if own,let trim=cap.trim{RoundedRectangle(cornerRadius:1.4).inset(by:2.4).stroke(LinearGradient(colors:[Color(hex:trim),Color(hex:trim).mixed(.black,0.3),Color(hex:trim).mixed(.black,0.1)],startPoint:.topLeading,endPoint:.bottomTrailing).opacity(0.8),lineWidth:0.7)}
     if !own,!on{Color.black.opacity(0.16)}
    }.frame(width:side,height:side-plate).frame(maxHeight:.infinity,alignment:.top)
    // the name: on a plate of the style, and on a lit display like the others of the app while the list is on show
@@ -234,13 +254,12 @@ struct ListKeyFace:View{
      Rectangle().fill(.white.opacity([12,14,1,6,10].contains(cap.id) ? 0.2:0.6)).frame(height:0.7)
     }
     if !naming{
-     Text(list.name).font(.system(size:side>60 ? 10:9,weight:.semibold)).lineLimit(1).truncationMode(.tail)
+     Word(list.name,cap:(side>60 ? 6.9:6.2)*(cap.id==6 ? 0.88:1)).truncationMode(.tail).minimumScaleFactor(0.78)
       .foregroundStyle(on ? CaseStyle(skin).glow.mixed(.white,0.25):Color(hex:cap.ink)).shadow(color:on ? CaseStyle(skin).glow.opacity(0.6):.clear,radius:3)
       .padding(.horizontal,4*scale).frame(maxWidth:.infinity).frame(height:plate)
     }
    }.frame(width:side,height:plate).overlay(alignment:.top){Rectangle().fill(.black.opacity(0.75)).frame(height:0.8).offset(y:-0.8)}
   }.frame(width:side,height:side).clipShape(shape)
-  .overlay{if let trim=cap.trim{shape.inset(by:1.6).stroke(Color(hex:trim).opacity(0.85),lineWidth:0.8)}}
   .overlay{shape.strokeBorder(Cap.edge(down),lineWidth:1)}
   .overlay(alignment:.top){if down{LinearGradient(colors:[.black.opacity(0.62),.clear],startPoint:.top,endPoint:.bottom).frame(height:8*scale).clipShape(shape)}}
   .overlay{if aimed{shape.fill(CaseStyle(skin).glow.opacity(0.28)).overlay(shape.strokeBorder(CaseStyle(skin).glow,lineWidth:2))}}

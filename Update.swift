@@ -188,12 +188,12 @@ struct UpdateRow:View{
   VStack(alignment:.leading,spacing:8){
    Button{if case .found=update.state{update.install()}else{update.check()}}label:{
     HStack(spacing:8){
-     Text(line.0).font(.system(size:13,weight:.semibold)).monospacedDigit().lineLimit(4).multilineTextAlignment(.leading).fixedSize(horizontal:false,vertical:true)
+     Group{if update.state == .idle{Word(line.0,cap:8.6)}else{Text(line.0).font(.system(size:13,weight:.semibold)).monospacedDigit()}}.lineLimit(4).multilineTextAlignment(.leading).fixedSize(horizontal:false,vertical:true)
      if current{Image(systemName:"checkmark.circle.fill").font(.system(size:15,weight:.bold)).symbolRenderingMode(.palette).foregroundStyle(.white,Color(hex:0x2fb457)).transition(.scale(scale:0.4).combined(with:.opacity)).accessibilityHidden(true)}
      Spacer(minLength:6)
      if filled != nil{EmptyView()}
      else if update.busy{ProgressView().controlSize(.small)}
-     else if let word=line.1{Text(word).font(.system(size:12,weight:.bold)).foregroundStyle(Color(nsColor:WaveMark.middle)).fixedSize()}
+     else if let word=line.1{Text(word).font(.system(size:12,weight:.bold)).foregroundStyle(CaseStyle(skin).glow).fixedSize()}
      else{Image(systemName:"arrow.triangle.2.circlepath").font(.system(size:11,weight:.bold)).foregroundStyle(ivory.opacity(0.62)).accessibilityHidden(true)}
     }.foregroundStyle(ivory).padding(.horizontal,13).padding(.vertical,8).frame(minHeight:38)
     .background{if let filled{
@@ -201,6 +201,7 @@ struct UpdateRow:View{
       TapeWave(fill:filled,scan:filled<1 ? nil:time.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy:2.6)/2.6,quiet:0,glow:CaseStyle(skin).glow).animation(.easeOut(duration:0.35),value:filled)
      }.clipShape(RoundedRectangle(cornerRadius:4))
     }}
+    .background{LowFace().padding(2.5).opacity(update.busy ? 0:1)}
     .glassPanel().contentShape(Rectangle()).animation(.easeOut(duration:0.25),value:current)
    }.buttonStyle(.plain).allowsHitTesting(!update.busy)
    if case .found=update.state,!update.notes.isEmpty{

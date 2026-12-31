@@ -118,6 +118,58 @@ extension Job{
  return{$0?.resolvingSymlinksInPath().path==path}
  }
 }
+// MARK: one song after the other
+extension Job{
+ static let autoplay="autoplay"
+ func play(_ entry:Entry,from list:String){
+  if !running{local=nil;added=nil;link="";videoURL=nil;ready=false;status=""}
+  origin=(entry.name,list)
+  player.load(entry.name,autoplay:true,fromStart:true)
+ }
+ /// The song is over: the one below it in its list. After the last one it is quiet.
+ func goOn(_ library:Library){
+  guard UserDefaults.standard.object(forKey:Job.autoplay) as? Bool ?? true,let file=player.file?.resolvingSymlinksInPath().path else{return}
+  let known=Dictionary(library.entries.map{($0.name,$0)},uniquingKeysWith:{a,_ in a})
+  func here(_ e:Entry)->Bool{e.src.resolvingSymlinksInPath().path==file}
+  var list=Playlist.all,rows=library.entries
+  if let origin,let e=known[origin.song],here(e),let l=Playlists.shared[origin.list],l.id != Playlist.all{
+   let own=l.songs.compactMap{known[$0]}
+   if own.contains(where:here){list=l.id;rows=own}
+  }
+  guard let i=rows.firstIndex(where:here),let next=rows[(i+1)...].first(where:{fm.fileExists(atPath:$0.src.path)}) else{return}
+  let typed=link // an address that waits in the field stays there
+  play(next,from:list);if !running,!typed.isEmpty,typed != finishedLink{link=typed}
+ }
+}
+/// A key of the case that stays down and lights up while it is on.
+struct LitKey:ButtonStyle{
+ let on:Bool,skin:Int
+ var size:CGFloat=9,height:CGFloat=18
+ var lamp=true // one that only does something has none
+ func makeBody(configuration:Configuration)->some View{
+  let style=CaseStyle(skin),down=on || configuration.isPressed
+  HStack(spacing:height*0.3){
+   if lamp{KeyLamp(on:on,side:height>24 ? 6:5)}
+   configuration.label.environment(\.keyCap,size*0.72)
+  }
+  .foregroundStyle(on ? style.glow.mixed(.white,0.25):style.text.opacity(lamp ? 0.9:1)).shadow(color:on ? style.glow.opacity(0.6):.clear,radius:3)
+  .padding(.horizontal,height*0.42).frame(height:height).offset(y:down ? 0.6:0)
+  .background(LowFace(down:down,on:on)).padding(1).background(RoundedRectangle(cornerRadius:3).fill(.black.opacity(0.85)))
+  .contentShape(Rectangle().inset(by:-3)).environment(\.caseID,style.id)
+ }
+}
+/// A key that stays down while it is on, like those of the playlists.
+private struct AutoplayKey:View{
+ @AppStorage(Job.autoplay) private var on=true
+ @Environment(\.caseID) private var skin
+ @Environment(\.accessibilityReduceMotion) private var reduced
+ var body:some View{
+  Button{withAnimation(reduced ? nil:.easeOut(duration:0.12)){on.toggle()}}label:{
+   Word("AUTOPLAY").fixedSize()
+  }.buttonStyle(LitKey(on:on,skin:skin)).help(on ? "Autoplay is on: the next song in the list follows":"Autoplay is off: play stops after each song")
+  .accessibilityLabel("Autoplay").accessibilityValue(on ? "On":"Off").accessibilityAddTraits(.isToggle)
+ }
+}
 /// Scissors, points up.
 struct Scissors:View{
  let ink:Color
@@ -182,8 +234,9 @@ struct Shelf:View{
  let picture:(Playlist)->NSImage?={Mosaic.picture($0,known,library)}
  VStack(spacing:7){
  HStack{
- Text("LIBRARY").tracking(2).font(.system(size:11,weight:.bold,design:.monospaced)).engraved().part("library")
+ Word("LIBRARY",cap:8.2).engraved().part("library")
  Spacer()
+ AutoplayKey().part("autoplay").padding(.trailing,3)
  HStack(spacing:5){
  Image(systemName:"magnifyingglass").font(.system(size:10,weight:.bold)).foregroundStyle(ivory.opacity(0.6))
  TextField("",text:$query,prompt:Text("Search").foregroundColor(ivory.opacity(0.42))).textFieldStyle(.plain).font(.system(size:12)).foregroundStyle(ivory)
@@ -193,7 +246,7 @@ struct Shelf:View{
  Button{query=""}label:{Image(systemName:"xmark.circle.fill").font(.system(size:11)).foregroundStyle(ivory.opacity(0.6)).contentShape(Rectangle())}
  .buttonStyle(.plain).help("Clear").accessibilityLabel("Clear search")
  }
- }.padding(.horizontal,7).frame(width:190,height:18).background(.black.opacity(0.72),in:RoundedRectangle(cornerRadius:5))
+ }.padding(.horizontal,7).frame(width:190,height:18).glassPanel(3)
  .part("search").onTapGesture{searching=true}.help("Search by title, artist, or album  (⌘F)")
  .onChange(of:searching){player.typing=searching}
  .onReceive(NotificationCenter.default.publisher(for:.findSong)){_ in searching=true}
@@ -273,7 +326,7 @@ struct Shelf:View{
  withAnimation(reduced ? nil:.easeInOut(duration:0.2)){lists.star(row.name)}
  }label:{
  Image(systemName:marked ? "star.fill":"star")
- .foregroundStyle(marked ? Color(hex:0xf4c26c):ivory.opacity(0.42))
+ .foregroundStyle(marked ? Color(hex:0xf4c26c):ivory.opacity(0.5))
  .shadow(color:marked ? .orange.opacity(0.42):.clear,radius:4).frame(width:30,height:38).contentShape(Rectangle())
  }.buttonStyle(.plain).help(marked ? "Remove from favorites":"Add to favorites")
  .accessibilityLabel(marked ? "Remove from favorites":"Add to favorites")

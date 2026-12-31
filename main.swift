@@ -99,6 +99,7 @@ class Job: ObservableObject {
  var again:(()->Void)? // what went wrong, once more
  var landed:URL? // the file of the last download
  @Published var saved:URL? // downloaded, but not loaded because something is being practised
+ var origin:(song:String,list:String)? // the song that was chosen, and the playlist it was chosen in
  @Published var typeLink=0 // asks for the keyboard in the link field
  @Published var finishedLink=""
  @Published var status=""
@@ -299,7 +300,7 @@ struct Preview:View{
  var body:some View{
  HStack(spacing:compact ? 9:12){
  if let artwork{
- Image(nsImage:artwork).resizable().scaledToFill().frame(width:youtube(link)==nil ? side:side*1.75,height:side).clipShape(RoundedRectangle(cornerRadius:5))
+ Image(nsImage:artwork).resizable().scaledToFill().frame(width:youtube(link)==nil ? side:side*1.75,height:side).clipShape(RoundedRectangle(cornerRadius:4))
  }else{Image(systemName:"music.note").frame(width:side,height:side).background(.white.opacity(0.08))}
  VStack(alignment:.leading,spacing:compact ? 1:3){
  Text(youtube(link)==nil ? "Spotify":"YouTube").font(.caption).foregroundStyle(.secondary)
@@ -316,7 +317,7 @@ struct Preview:View{
  .init(color:.black.opacity(0.46),location:0.71),
  .init(color:.clear,location:1)
  ],startPoint:.leading,endPoint:.trailing)
- .clipShape(RoundedRectangle(cornerRadius:5))
+ .clipShape(RoundedRectangle(cornerRadius:4))
  }
  .frame(maxWidth:limit,alignment:.leading)
  .animation(reduced ? nil:.easeOut(duration:0.22),value:artwork)
@@ -346,27 +347,6 @@ let films:[Int:NSImage]=Dictionary(uniqueKeysWithValues:playlist.compactMap{ id 
  guard let url=Bundle.main.url(forResource:String(id),withExtension:"png",subdirectory:"scenes"),let image=NSImage(contentsOf:url) else{return nil}
  return (id,image)
 })
-struct ReelSwitch:ToggleStyle {
- @Environment(\.accessibilityReduceMotion) var reduced
- func makeBody(configuration:Configuration)->some View{
- let on=configuration.isOn
- return Button{configuration.isOn.toggle()}label:{
- HStack(spacing:9){
- configuration.label.font(.system(size:12,weight:.medium)).foregroundStyle(Color(hex:on ? 0xead9c6:0x898480))
- ZStack {
- RoundedRectangle(cornerRadius:6).fill(LinearGradient(colors:[Color(hex:0x51483e),.black,Color(hex:0x746556)],startPoint:.bottom,endPoint:.top))
- RoundedRectangle(cornerRadius:4).fill(Color(hex:0x100e0c)).padding(1.5)
- Capsule().fill(on ? Color(hex:0xff8951):Color(hex:0x41382f)).frame(width:12,height:3).shadow(color:.orange.opacity(on ? 0.65:0),radius:3).offset(x:-13)
- RoundedRectangle(cornerRadius:3)
- .fill(LinearGradient(colors:[0xfff1df,0xcfbca7,0xab9783,0xe5d4c0,0x96826e].map{Color(hex:$0)},startPoint:.top,endPoint:.bottom))
- .frame(width:24,height:18).shadow(color:.black,radius:2,y:1)
- .overlay{HStack(spacing:2){ForEach(0..<3){_ in Capsule().fill(Color.black.opacity(0.55)).frame(width:1,height:9).shadow(color:.white,radius:0.4,x:0.8)}}}
- .offset(x:on ? 12:-12)
- }.frame(width:54,height:24).animation(reduced ? nil:.easeInOut(duration:0.18),value:on)
- }.contentShape(Rectangle())
- }.buttonStyle(.plain).accessibilityRepresentation{Toggle("Autoplay",isOn:configuration.$isOn).toggleStyle(.switch)}
- }
-}
 struct Gallery:View{
  @Binding var playing:Int?
  func setAuto(_ on:Bool){
@@ -382,20 +362,25 @@ struct Gallery:View{
  @AppStorage("film") var film=0
  @AppStorage("cycling") var cycling=true
  @AppStorage("excludedCovers") var excluded=0
+ @AppStorage("caseHardware") private var skin=3
  var body:some View{
- VStack(alignment:.leading,spacing:12){
- HStack{Text("Choose a Banner").font(.headline);Spacer();Toggle("Autoplay",isOn:Binding(get:{cycling},set:setAuto)).toggleStyle(ReelSwitch())}.frame(width:444)
+ let style=CaseStyle(skin)
+ return VStack(alignment:.leading,spacing:12){
+ HStack{Text("Choose a Banner").font(.headline).foregroundStyle(style.text);Spacer()
+ Button{setAuto(!cycling)}label:{Word("AUTOPLAY").fixedSize()}
+ .buttonStyle(LitKey(on:cycling,skin:skin,height:22)).accessibilityLabel("Autoplay").accessibilityValue(cycling ? "On":"Off").accessibilityAddTraits(.isToggle)
+ }.frame(width:444)
  LazyVGrid(columns:Array(repeating:GridItem(.fixed(144),spacing:6),count:3),spacing:7){
  ForEach(playlist,id:\.self){i in
  let selected=cycling ? rotation(excluded).contains(i):i==validFilm(film)
  Button{choose(i)}label:{
  Image(nsImage:films[i] ?? NSImage()).resizable().scaledToFill().frame(width:144,height:48)
- .clipShape(RoundedRectangle(cornerRadius:6))
- .overlay(RoundedRectangle(cornerRadius:6).strokeBorder(selected ? Color(hex:0xffac7c):.clear,lineWidth:2))
+ .clipShape(RoundedRectangle(cornerRadius:4)).overlay(GlassEdge())
+ .overlay(RoundedRectangle(cornerRadius:4).strokeBorder(selected ? style.glow:.clear,lineWidth:2))
  }.buttonStyle(.plain).accessibilityLabel(titles[i] ?? "Animated banner").accessibilityAddTraits(selected ? .isSelected:[])
  }
  }
- }.padding(16).background(Color(hex:0x1c1917)).environment(\.colorScheme,.dark)
+ }.padding(16).background(LinearGradient(colors:[Color(hex:0x11100e),style.shade],startPoint:.topLeading,endPoint:.bottomTrailing).padding(-40)).environment(\.caseID,style.id).environment(\.colorScheme,.dark)
  }
 }
 
@@ -467,22 +452,6 @@ struct TapeWave:View,Animatable{
  }
 }
 
-struct GraphiteButtonFace:View{
- let pressed:Bool
- let power:Double
- private static let states=(0...3).map{index -> Image in
- let file=Bundle.main.url(forResource:"GraphiteButton"+String(index),withExtension:"png",subdirectory:"dials")!
- let image=NSImage(contentsOf:file)!.cgImage(forProposedRect:nil,context:nil,hints:nil)!
- return Image(decorative:image,scale:4).resizable(capInsets:EdgeInsets(top:0,leading:54,bottom:0,trailing:54)).interpolation(.high)
- }
- var body:some View{
- let index=pressed ? 1:0
- ZStack{
- Self.states[index+2]
- Self.states[index].opacity(power)
- }.frame(height:40).shadow(color:.white.opacity(0.48),radius:0.55,y:0.65)
- }
-}
 /// What the sound of a YouTube video is saved as.
 enum Sound{
  static let formats=["flac","mp3","m4a","opus","ogg","wav"]
@@ -490,30 +459,6 @@ enum Sound{
  static func name(_ f:String)->String{formats.contains(f) ? f.uppercased():"Original"}
  static func kind(audio:Bool,_ f:String)->String{!audio ? "video":formats.contains(f) ? "audio."+f:"audio"}
  static let help="Original keeps the sound exactly as YouTube has it, as Opus or M4A. The others are made from it: no better, but they open in more places."
-}
-struct GraphiteDownload:ButtonStyle {
- let hovered:Bool
- let ready:Bool
- let running:Bool
- @Environment(\.accessibilityReduceMotion) var reduceMotion
- func makeBody(configuration:Configuration)->some View{
- configuration.label.font(.system(size:14,weight:.semibold)).tracking(1.2)
- .foregroundStyle(running ? (hovered ? ivory:Color.white.opacity(0.43)):(ready ? ivory:Color.white.opacity(0.62)))
- .animation(reduceMotion ? nil:.easeOut(duration:0.14),value:running && hovered)
- .shadow(color:.black.opacity(0.9),radius:0.45,y:0.7)
- .offset(y:configuration.isPressed ? 1.1:-1)
- .padding(.horizontal,38) // clear of the lamp at the left and the ribs at the right
- .frame(maxWidth:.infinity,minHeight:40)
- .background{
- TimelineView(.animation(minimumInterval:1.0/30,paused:!running || reduceMotion)){ctx in
- let t=ctx.date.timeIntervalSinceReferenceDate
- let level=running ? (reduceMotion ? 0.75:0.62-0.38*cos(t*2*Double.pi/1.65)):(ready ? 1.0:0.0)
- GraphiteButtonFace(pressed:configuration.isPressed,power:level)
- .animation(reduceMotion ? nil:.easeInOut(duration:0.23),value:ready)
- .animation(reduceMotion ? nil:.easeOut(duration:0.18),value:running)
- }
- }.contentShape(Rectangle())
- }
 }
 // Keep the same three views alive as they move between the two arrangements.
 struct ConsoleFrames {
@@ -578,7 +523,7 @@ struct CoverLanding:View{
  let artwork:NSImage?
  @State private var landed=false
  var body:some View{
- let place=Carrier.now.cover(in:target)
+ let place=Look.now.cover(in:target)
  let side=landed ? place.0.size:CGSize(width:78,height:78)
  ZStack{
  if let artwork{Image(nsImage:artwork).resizable().scaledToFill()}
@@ -707,11 +652,11 @@ struct Panel:View {
  else if notice{Text(job.status).lineLimit(1).truncationMode(.tail).foregroundStyle(job.error ? .orange:ivory)}
  }.allowsHitTesting(!notice).part("linktext")
  if notice{
- if done,let fresh=job.saved{Button("Play"){job.dismiss();job.player.loadFile(fresh)}.help("Play the new download. The song you are practicing keeps its speed, loop and marks.").part("fresh")}
- if done,let url=job.videoURL{Button("Open Video"){NSWorkspace.shared.open(url)}.fixedSize().part("video")}
- if !job.detail.isEmpty{Button("Details"){show=true}.popover(isPresented:$show){ScrollView{Text(job.detail).font(.system(size:11,design:.monospaced)).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading)}.padding().frame(width:440,height:240)}.fixedSize().part("details")}
+ if done,let fresh=job.saved{Button{job.dismiss();job.player.loadFile(fresh)}label:{Word("Play")}.buttonStyle(LowKey(side:9,height:min(25,height-10))).help("Play the new download. The song you are practicing keeps its speed, loop and marks.").part("fresh")}
+ if done,let url=job.videoURL{Button{NSWorkspace.shared.open(url)}label:{Word("Open Video")}.buttonStyle(LowKey(side:9,height:min(25,height-10))).fixedSize().part("video")}
+ if !job.detail.isEmpty{Button{show=true}label:{Word("Details").fixedSize()}.buttonStyle(LowKey(side:9,height:min(25,height-10))).popover(isPresented:$show){ScrollView{Text(job.detail).font(.system(size:11,design:.monospaced)).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading)}.padding().frame(width:440,height:240).foregroundStyle(ivory).background(LinearGradient(colors:[Color(hex:0x11100e),CaseStyle(skin).shade],startPoint:.topLeading,endPoint:.bottomTrailing).padding(-40))}.fixedSize().part("details")}
  if job.error,let again=job.again{
- Button(action:again){HStack(spacing:5){Image(systemName:"arrow.clockwise").font(.system(size:12+2*progress,weight:.bold));Text("Retry")}.contentShape(Rectangle())}
+ Button(action:again){HStack(spacing:5){Image(systemName:"arrow.clockwise").font(.system(size:11,weight:.bold));Word("Retry")}}.buttonStyle(LowKey(side:9,height:min(25,height-10)))
  .fixedSize().help(job.whole ? "Download the missing ones again":"Try again").part("retry")
  }
  }
@@ -800,22 +745,22 @@ struct Panel:View {
  }
  }else{
  HStack(spacing:12){
- Text("Format").font(.system(size:12,weight:.semibold)).engraved().padding(.leading,6)
+ Text("Format").font(.system(size:12,weight:.semibold)).engraved().opacity(job.canFormat || job.local != nil ? 1:0.62).padding(.leading,6)
  if let file=job.local{
  Text(file.pathExtension.uppercased()).tracking(1).foregroundStyle(ivory).frame(width:100,height:36).glassPanel()
  }else{
  DropKey(name:"Format",text:format.uppercased(),choices:Sound.formats.map{f in (f.uppercased(),format==f,{format=f})}).disabled(job.running)
  }
- }.disabled(!job.canFormat).saturation(job.canFormat || job.local != nil ? 1:0).opacity(job.canFormat || job.local != nil ? 1:0.52).part("format")
+ }.disabled(!job.canFormat).part("format")
  }
  if job.local != nil{
  Button{job.addToLibrary(library)}label:{
- HStack{Image(systemName:job.added != nil ? "checkmark":"plus");Text(job.added != nil ? "In Library":job.adding ? "Adding…":"Add to the Library").lineLimit(1).minimumScaleFactor(0.75)}
- }.buttonStyle(GraphiteDownload(hovered:false,ready:job.added==nil && !job.adding,running:false)).disabled(job.added != nil || job.adding).part("download")
+ HStack{Image(systemName:job.added != nil ? "checkmark":"plus");Word(job.added != nil ? "In Library":job.adding ? "Adding…":"Add to the Library").lineLimit(1).minimumScaleFactor(0.75)}
+ }.buttonStyle(MainKey(hovered:false,ready:job.added==nil && !job.adding,running:false)).disabled(job.added != nil || job.adding).part("download")
  }else{
  Button{if job.running{job.stop()}else{download()}} label:{
- HStack{Image(systemName:job.running ? "stop.fill":done ? "checkmark":"arrow.down.to.line");Text(job.running ? "Cancel":done ? "Done":many.map{$0.spotify ? "Choose Songs":"Choose Videos"} ?? "Download").lineLimit(1).minimumScaleFactor(0.75)}
- }.buttonStyle(GraphiteDownload(hovered:downloadHovered,ready:(normal(job.link) != nil || many != nil) && !done && !job.error && !job.cancelling,running:job.running && !job.cancelling))
+ HStack{Image(systemName:job.running ? "stop.fill":done ? "checkmark":"arrow.down.to.line");Word(job.running ? "Cancel":done ? "Done":many.map{$0.spotify ? "Choose Songs":"Choose Videos"} ?? "Download").lineLimit(1).minimumScaleFactor(0.75)}
+ }.buttonStyle(MainKey(hovered:downloadHovered,ready:(normal(job.link) != nil || many != nil) && !done && !job.error && !job.cancelling,running:job.running && !job.cancelling))
  .onHover{downloadHovered=$0}
  .disabled(job.cancelling || done || (normal(job.link)==nil && many==nil)).part("download")
  }
@@ -831,8 +776,7 @@ struct Panel:View {
  func shelf(_ wide:Bool)->some View{
  Shelf(library:library,imported:job.added,player:job.player,wide:wide,pick:{entry in
  NSApp.keyWindow?.makeFirstResponder(nil)
- if !job.running{job.local=nil;job.added=nil;job.link="";job.videoURL=nil;job.ready=false;job.status=""}
- job.player.load(entry.name,autoplay:true,fromStart:true)
+ job.play(entry,from:Playlists.shared.current)
  },edit:{entry in
  NSApp.keyWindow?.makeFirstResponder(nil)
  if !job.running{job.local=nil;job.added=nil;job.link="";job.videoURL=nil;job.ready=false;job.status=""}
@@ -851,19 +795,20 @@ struct Panel:View {
  .onReceive(NotificationCenter.default.publisher(for:.staysSmall)){_ in entering=false;oldSize=nil}
  .onReceive(NotificationCenter.default.publisher(for:NSWindow.willExitFullScreenNotification)){note in
  guard (note.object as? NSWindow)?.title=="Turnaround" else{return}
- gallery=false;oldSize=geo.size;entering=false;exiting=true
+ Desk.shared.leave();gallery=false;oldSize=geo.size;entering=false;exiting=true
  }
  }.environment(\.caseID,CaseStyle(skin).id).onChange(of:skin){NotificationCenter.default.post(name:.newSurfaces,object:nil)}.background(Color(hex:0x191715))
+ .overlayPreferenceValue(PartKey.self){parts in DeskView(player:job.player,parts:parts,wide:full).environment(\.caseID,CaseStyle(skin).id)}
  .collectParts()
  .overlayPreferenceValue(DiscAnchor.self){disc in
  GeometryReader{geo in
  if let disc{
  let box=geo[disc]
  let panel=box.insetBy(dx:-10,dy:-4)
- RoundedRectangle(cornerRadius:9).stroke(Color(hex:0xff9355),lineWidth:2)
+ RoundedRectangle(cornerRadius:6).stroke(CaseStyle(skin).glow,lineWidth:2)
  .frame(width:geo.size.width-(full ? 52:40),height:panel.height)
  .position(x:geo.size.width/2,y:panel.midY)
- .shadow(color:.orange,radius:6).opacity(targeted ? 1:0)
+ .shadow(color:CaseStyle(skin).glow,radius:6).opacity(targeted ? 1:0)
  .animation(reduceMotion ? nil:.easeOut(duration:0.16),value:targeted)
  if let landing{
  CoverLanding(origin:landing,target:box,artwork:job.player.image).id(dropID)
@@ -884,7 +829,7 @@ struct Panel:View {
  }
  .modifier(PowerLights(player:job.player,busy:job.running))
  .environment(\.colorScheme,.dark)
- .onAppear{prepareStudioSurfaces();library.refresh()}
+ .onAppear{prepareStudioSurfaces();library.refresh();job.player.finished={[weak job,weak library] in if let job,let library{job.goOn(library)}}}
  .onChange(of:job.running){if !job.running{library.refresh()}}
  .onChange(of:job.arrived){library.refresh()}
  .onReceive(NotificationCenter.default.publisher(for:.newFolder)){_ in library.refresh()}
@@ -895,7 +840,7 @@ struct Panel:View {
  }
  .onReceive(NotificationCenter.default.publisher(for:NSWindow.didExitFullScreenNotification)){note in
  guard (note.object as? NSWindow)?.title=="Turnaround" else{return}
- gallery=false;entering=false;exiting=false;full=false;oldSize=nil;job.player.mode(false)
+ Desk.shared.leave();gallery=false;entering=false;exiting=false;full=false;oldSize=nil;job.player.mode(false)
  }
  .onChange(of:mode){job.videoURL=nil;job.ready=false;job.status="";job.detail="";job.error=false}
  .onChange(of:sound){job.videoURL=nil;job.ready=false;job.status="";job.detail="";job.error=false}
@@ -916,11 +861,13 @@ final class ChassisKey:NSButton {
  init(_ role:Role){
  self.role=role
  super.init(frame:NSRect(x:8+role.rawValue*34,y:5,width:34,height:34))
+ NotificationCenter.default.addObserver(self,selector:#selector(dress),name:.newSurfaces,object:nil)
  title="";isBordered=false;focusRingType = .exterior
  setButtonType(.momentaryChange)
  describe(["Close","Minimize","Enter Full Screen"][role.rawValue])
  }
  required init?(coder:NSCoder){fatalError()}
+ @objc private func dress(){needsDisplay=true}
  func describe(_ label:String){toolTip=label;setAccessibilityLabel(label)}
  override var mouseDownCanMoveWindow:Bool{false}
  override func acceptsFirstMouse(for event:NSEvent?)->Bool{true}
@@ -940,7 +887,8 @@ final class ChassisKey:NSButton {
  let circle=NSBezierPath(ovalIn:NSRect(x:x-r+0.5,y:y-r+0.5,width:2*r-1,height:2*r-1))
  NSColor(srgbRed:hovered ? 0.25:0.165,green:hovered ? 0.22:0.149,blue:hovered ? 0.19:0.133,alpha:1).setFill()
  circle.fill()
- NSColor(srgbRed:0.455,green:0.408,blue:0.357,alpha:1).setStroke()
+ let style=CaseStyle(UserDefaults.standard.object(forKey:"caseHardware") as? Int ?? 3)
+ NSColor(style.sheen).withAlphaComponent(hovered ? 0.72:0.42).setStroke()
  circle.lineWidth=1;circle.stroke()
  let path=NSBezierPath()
  path.lineWidth=1.55;path.lineCapStyle = .round;path.lineJoinStyle = .round
@@ -956,7 +904,7 @@ final class ChassisKey:NSButton {
  line(a,a,b,b);line(t,a,t,b);line(a,t,b,t)
  }
  }
- NSColor(srgbRed:0.953,green:0.847,blue:0.745,alpha:1).setStroke();path.stroke()
+ NSColor(style.text).setStroke();path.stroke()
  }
 }
 final class ChassisBar:NSView{
@@ -1071,6 +1019,12 @@ final class ChassisController:NSViewController,NSWindowDelegate{
  }else if !expanded{releaseFloatingBar()}
  bar.keys[2].expanded=expanded;bar.keys[2].describe(expanded ? "Exit Full Screen":"Enter Full Screen")
  }
+ /// Minimized, or wholly behind other windows: the song plays on, but nothing is drawn. Not at once, for the window may only be on its way.
+ func windowDidChangeOcclusionState(_ notification:Notification){
+ guard let win=notification.object as? NSWindow,let head=player?.head else{return}
+ if win.occlusionState.contains(.visible){head.seen=true;return}
+ DispatchQueue.main.asyncAfter(deadline:.now()+1){[weak win] in if win?.occlusionState.contains(.visible)==false{head.seen=false}}
+ }
  func windowDidEnterFullScreen(_ notification:Notification){if let win=notification.object as? NSWindow{updateBar(win);flight(win)?.arrive()}}
  func windowDidExitFullScreen(_ notification:Notification){
  guard let win=notification.object as? NSWindow else{return}
@@ -1123,6 +1077,7 @@ class Delegate:NSObject,NSApplicationDelegate {
  return nil
  }
  if writing{return event}
+ if Desk.shared.open,[36,53,76,123,124,125,126].contains(event.keyCode){return event} // they belong to the choice
  let step=event.modifierFlags.contains(.shift) ? 0.1:1.0
  switch event.keyCode{
  case 123:p.seek(p.at-step)
@@ -1200,5 +1155,6 @@ class Delegate:NSObject,NSApplicationDelegate {
  func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool{true}
  func applicationWillTerminate(_ notification:Notification){if job.running{job.stop()};job.player.remember();job.player.leaveEdit();Edit.stop();job.player.dispose()}
 }
+Slot.moveIn()
 let app=NSApplication.shared, delegate=Delegate()
 app.delegate=delegate;app.setActivationPolicy(.regular);app.run()

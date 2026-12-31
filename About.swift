@@ -4,6 +4,18 @@ import Combine
 struct Release{let version,date:String,notes:[String]}
 /// What each version brought, newest first. build.sh stops when the version it builds is missing here.
 let releases:[Release]=[
+ Release(version:"1.75",date:"Dec 29, 2026",notes:[
+  "The song now lies on one of twelve media, each in three looks: LP, 45, 78, tape reel, cassette, MiniDisc, CD, music box, 8-track, game cartridge, floppy disk and jukebox. Every style brings its own.",
+  "In full screen, click the medium in the display and the banner turns into the place where you choose. The ones beside it stand on their edge and turn to the front when you click, swipe or press an arrow key.",
+  "Volume, transpose and speed now each have a panel of their own, thirty-six in all. Every style has its own way to show them: meters that follow the music, a moon that fills, nixie tubes, an oscilloscope, tape reels, a strobe. Everything on them works, and new are a mute switch and a switch between shifted and original.",
+  "Click any screw to change a panel: the library shows all twelve of its kind as modules you see from all sides, with their knobs, glass and circuit boards. The thirteenth is a blank plate that covers the place, for those who want less. Done or a click beside it keeps your choice, Cancel or Esc goes back. Turn on Use for All and the three change together.",
+  "The knob at the top right opens the styles in the same place, in a walnut cabinet: the one you choose stands on the top shelf under its own light, the others below. In the small window it opens over the player.",
+  "They follow the song. The needle stands where the song is, tape winds from one reel to the other, and the 8-track lights the program it is on. Move to another place in the song and they go there too.",
+  "The jukeboxes change the record when the song changes: the arm lifts, the old record goes back and the next one comes out with its own cover.",
+  "Autoplay, beside the search field: when a song is over, the next one in its list follows. It is on from the start; a click turns it off. A loop, an edit and the last song of a list still end where they end.",
+  "Smoother and lighter while a song plays: only what moves is drawn anew, which takes less than half the processor time. While its window is minimized or wholly covered, the app draws nothing and only plays. And a rare crash right after the start is gone.",
+  "Every key and frame belongs to its style: Download, play and the answers in the windows are wine or teal Bakelite, silver, brass, china with a gold line, black lacquer or brushed titanium, with a lamp in the light of the style. Small keys stand up from their slots too, and all of them are lettered like the panels, in typefaces of the sixties.",
+  "Black Kintsugi is cut from worn lacquer, with a few seams of old, rubbed gold. Each key broke in its own way."]),
  Release(version:"1.74",date:"Dec 28, 2026",notes:[
   "The menu of a right-click stays open, also with a trackpad.",
   "Click the name of a playlist to change it. A click anywhere else confirms the new name.",
@@ -264,15 +276,15 @@ struct About:View{
    }.frame(maxWidth:.infinity).frame(height:154).glassPanel()
    Button{page = .setup}label:{
     HStack(spacing:8){
-     Text("Settings").font(.system(size:13,weight:.semibold))
+     Word("Settings",cap:8.6)
      Spacer()
      Image(systemName:"chevron.right").font(.system(size:10,weight:.bold)).foregroundStyle(ivory.opacity(0.62))
-    }.foregroundStyle(ivory).padding(.horizontal,13).frame(height:38).glassPanel().contentShape(Rectangle())
+    }.foregroundStyle(ivory).padding(.horizontal,13).frame(height:38).background(LowFace().padding(2.5)).glassPanel().contentShape(Rectangle())
    }.buttonStyle(.plain).help("Choose where downloads are saved")
    UpdateRow(ivory:ivory)
    VStack(spacing:1){
     Button{page = .history}label:{
-     Text("Version "+version).font(.system(size:12,weight:.semibold)).monospacedDigit().underline(pointed).engraved().opacity(pointed ? 1:0.72).padding(.horizontal,12).padding(.vertical,4).contentShape(Rectangle())
+     Text("Version "+version).font(.system(size:12,weight:.semibold)).monospacedDigit().underline(pointed).engraved().opacity(pointed ? 1:0.82).padding(.horizontal,12).padding(.vertical,4).contentShape(Rectangle())
     }.buttonStyle(.plain).onHover{pointed=$0}.onDisappear{pointed=false}.help("What’s new").accessibilityLabel("Version "+version+", what’s new")
     Text("Made by Tian Xing").font(.system(size:13,weight:.semibold)).engraved().padding(.bottom,2)
    }
@@ -284,7 +296,7 @@ struct About:View{
   }.buttonStyle(.plain).padding(.horizontal,3).help("Back").accessibilityLabel("Back")
  }
  private func key(_ title:String,_ act:@escaping()->Void)->some View{
-  Button(action:act){Text(title).font(.system(size:13,weight:.semibold)).foregroundStyle(ivory).frame(maxWidth:.infinity).frame(height:36).glassPanel().contentShape(Rectangle())}.buttonStyle(.plain)
+  Button(action:act){Word(title,cap:8.6).foregroundStyle(ivory).frame(maxWidth:.infinity).frame(height:37).background(LowFace().padding(2.5)).glassPanel().contentShape(Rectangle())}.buttonStyle(.plain)
  }
  private func settings(_ problem:String)->some View{
   VStack(alignment:.leading,spacing:10){
@@ -306,7 +318,7 @@ struct About:View{
    Text("New downloads go here. Songs you already have stay where they are, and stay in the library.").font(.system(size:12,weight:.medium)).engraved().fixedSize(horizontal:false,vertical:true).padding(.horizontal,3)
    Button{quietly.toggle()}label:{
     HStack(spacing:10){
-     Tick(mark:quietly ? .on:.off)
+     Tick(mark:quietly ? .on:.off,side:17)
      Text("Check for updates when Turnaround opens").font(.system(size:13,weight:.semibold)).lineLimit(1).minimumScaleFactor(0.85)
      Spacer(minLength:0)
     }.foregroundStyle(ivory).padding(.horizontal,13).frame(height:38).glassPanel().contentShape(Rectangle())
@@ -321,7 +333,7 @@ struct About:View{
      ForEach(releases,id:\.version){item in
       VStack(alignment:.leading,spacing:6){
        HStack(alignment:.firstTextBaseline){
-        Text(item.version).font(.system(size:13,weight:.bold)).monospacedDigit().foregroundStyle(item.version==version ? Color(nsColor:WaveMark.middle):ivory)
+        Text(item.version).font(.system(size:13,weight:.bold)).monospacedDigit().foregroundStyle(item.version==version ? CaseStyle(skin).glow:ivory)
         Spacer()
         Text(item.date).font(.system(size:11)).foregroundStyle(ivory.opacity(0.6))
        }.accessibilityElement(children:.combine).accessibilityAddTraits(.isHeader)

@@ -4,213 +4,11 @@ import SwiftUI
 
 let names=["Tungsten Silver","Blues Bakelite","Green Phosphor","Titanium Deck","Brass Gear","Obsidian","Wine Bakelite","Moon Phase","Walnut Slate","Bone China","Dive Gauge","Studio Orange","Black Kintsugi","Glacier Tape","Graphite Press","Copper Groove"]
 let lamps=[0xffb543,0x372210,0xa2ff84,0xff5339,0xff952c,0xa1eaff,0x441d09,0xd3edff,0xffd493,0x482c18,0x9ffada,0xff7044,0xffdb8b,0x80eeff,0x201910,0xff9c65]
-let glass:[CGPoint]=[.init(x:162,y:97),.init(x:154,y:100),.init(x:164,y:96),.init(x:156,y:98),.init(x:161,y:97),.init(x:165,y:98),.init(x:154.0,y:98.8),.init(x:156.5,y:98),.init(x:156.0,y:100),.init(x:155,y:100),.init(x:154.0,y:99.4),.init(x:156.5,y:99.2),.init(x:155,y:99.0),.init(x:155,y:98),.init(x:153.25,y:100),.init(x:155.5,y:98.6)]
-private func instrumentImage(_ name:String)->NSImage{
- NSImage(contentsOf:Bundle.main.url(forResource:name,withExtension:"png",subdirectory:"dials")!)!
-}
-let faces:[NSImage]=names.indices.map{NSImage(contentsOf:Bundle.main.url(forResource:"Face"+String($0),withExtension:"jpg",subdirectory:"dials")!)!}
 
-struct SevenSegment:View{
- var speed:Int
- var lamp:Color
- var body:some View{
- Canvas{ctx,_ in
- let masks=[63,6,91,79,102,109,125,7,127,111]
- for (i,ch) in String(format:"%3d",speed).enumerated(){
- let mask=ch.wholeNumberValue.map{masks[$0]} ?? 0
- let x=CGFloat(i*49)
- for (j,pair) in [(4,0),(39,4),(39,40),(4,72),(0,40),(0,4),(4,36)].enumerated(){
- let horiz=[0,3,6].contains(j)
- let points:[CGPoint]=[.init(x:0,y:0),.init(x:3,y:-6.6),.init(x:27,y:-3.6),.init(x:31,y:0),.init(x:27,y:3.6),.init(x:4,y:3.6)]
- var path=Path()
- for (index,pt) in points.enumerated(){
- let v=CGPoint(x:x+CGFloat(pair.0)+(horiz ? pt.x:pt.y), y:4+CGFloat(pair.1)+(horiz ? pt.y:pt.x))
- if index==0{path.move(to:v)}else{path.addLine(to:v)}
- }
- path.closeSubpath();ctx.fill(path,with:.color(lamp.opacity(mask & (1<<j) != 0 ? 1:0.065)))
- }
- }
- }.frame(width:146,height:80)
- }
-}
 
-// Optical centres measured on 700 × 280 faceplates. The trim and pilot lamp
-// belong to the chassis, while the cap and calibrated scale share one shaft.
-private struct Shaft {
- let center:CGPoint
- let radius:CGFloat
- init(_ x:CGFloat,_ y:CGFloat,_ r:CGFloat){
- center=CGPoint(x:x/1.4,y:y/1.4);radius=r/1.4
- }
- static let all=[Shaft(553,134,95),Shaft(544,134,98),Shaft(559,130,94),Shaft(552,134,104),Shaft(550,132,101),Shaft(563,134,99),Shaft(546,135,98),Shaft(552,137,106),Shaft(554,137,107),Shaft(546,136,97),Shaft(546,135,97),Shaft(551,136,105),Shaft(551,133,104),Shaft(554,136,107),Shaft(546,135,99),Shaft(553,136,107)]
- /// Speeds with a number on the disc. A click on one turns the dial there.
- static let stops=[25,50,75,100,150,200]
- /// The one at a place, measured from the middle in radiuses, with the disc at `speed`.
- static func stop(at p:CGPoint,_ speed:Int)->Int?{
- guard (0.4...1.08).contains(hypot(p.x,p.y)) else{return nil}
- let angle=atan2(p.x,-p.y)*180/Double.pi
- func away(_ v:Int)->Double{abs(remainder(degrees(speed)-degrees(v)-angle,360))}
- let near=stops.min{away($0)<away($1)}!
- return away(near)<=16 ? near:nil
- }
- static func degrees(_ speed:Int)->Double{Double(speed-100)*(speed<100 ? 1.55:1.4)}
- static func speed(_ angle:Double)->Int{100+Int((angle/(angle<0 ? 1.55:1.4)).rounded())}
-}
-private struct DialDrag {
- let base:Int
- var last:Double?
- var angle:Double
- let circular:Bool
- init(_ speed:Int,offset:CGPoint,radius:CGFloat,fine:Bool){
- base=speed;angle=Shaft.degrees(speed)
- circular = !fine && hypot(offset.x,offset.y)>radius*0.56
- last=atan2(offset.y,offset.x)
- }
- mutating func update(offset:CGPoint,dx:Double,dy:Double,fine:Bool)->Int{
- if !circular{return base+Int(((abs(dx)>abs(dy) ? dx:dy)*(fine ? 0.2:1)).rounded())}
- if hypot(offset.x,offset.y)<5{last=nil;return Shaft.speed(angle)}
- let now=atan2(offset.y,offset.x),delta=now-(last ?? now)
- last=now
- angle=min(140,max(-139.5,angle+atan2(sin(delta),cos(delta))*180/Double.pi))
- return Shaft.speed(angle)
- }
-}
-private struct RotorProfile:Shape{
- let kind:Int
- func path(in rect:CGRect)->Path{
- guard [4,6,9,10].contains(kind) else{return Path(ellipseIn:rect)}
- var path=Path()
- for i in 0..<720{
- let t=Double(i)*Double.pi/360
- let cut=kind==4 ? (cos(t*30)>0 ? 0.0:0.085):(kind==10 ? 0.092:0.122)*pow((1-cos(10*t))/2,0.74)
- let r=rect.width*0.498*(1-cut)
- let pt=CGPoint(x:rect.midX+r*sin(t),y:rect.midY-r*cos(t))
- if i==0{path.move(to:pt)}else{path.addLine(to:pt)}
- }
- path.closeSubpath()
- return path
- }
-}
-private struct TitaniumWheel:View {
- let speed:Int
- var glide:Animation?
- private static let disc:Image={
- let image=instrumentImage("3")
- let source=image.cgImage(forProposedRect:nil,context:nil,hints:nil)!
- return Image(decorative:source.cropping(to:CGRect(x:670,y:50,width:304,height:304))!,scale:2)
- }()
- var body:some View{
- let shaft=Shaft.all[3],radius=shaft.radius
- ZStack{
- Circle().fill(Color(hex:0x211e1b)).shadow(color:.black.opacity(0.75),radius:3,y:2)
- ZStack{
- Self.disc.resizable().interpolation(.high).clipShape(Circle())
- RoundedRectangle(cornerRadius:1.3).fill(.linearGradient(colors:[Color(hex:0x230f05),Color(hex:0xad300e),Color(hex:0xe65a24),Color(hex:0x461805)],startPoint:.leading,endPoint:.trailing))
- .frame(width:4.4,height:13)
- .overlay(RoundedRectangle(cornerRadius:1.3).strokeBorder(.black.opacity(0.64),lineWidth:0.7))
- .shadow(color:.white.opacity(0.84),radius:0.45,x:0.6,y:0.4)
- .shadow(color:.black.opacity(0.85),radius:0.5,x:-0.6,y:-0.4)
- .offset(y:-radius*0.79)
- DialScale(kind:3,r:radius*0.96).frame(width:1.92*radius,height:1.92*radius)
- }.frame(width:1.832*radius,height:1.832*radius)
- .rotationEffect(.degrees(Shaft.degrees(speed))).animation(glide,value:speed)
- Capsule().fill(fire).frame(width:3,height:9).shadow(color:.black,radius:1).offset(y:3.5-radius)
- }.frame(width:2*radius,height:2*radius).position(shaft.center).allowsHitTesting(false)
- }
-}
-/// The numbers and lines on a disc. They turn with it.
-private struct DialScale:View{
- let kind:Int
- let r:CGFloat
- var body:some View{
- let light=[0,3,7,8,13,15].contains(kind),hub=kind==12 // a wide cap, so everything sits farther out
- let ink=Color(hex:light ? 0x27180d:0xffe7b9)
- let accent=Color(hex:light ? 0x9e260b:0xff9a48)
- Canvas{ctx,size in
- ctx.translateBy(x:r,y:r)
- for v in stride(from:10,through:200,by:5){
- var c=ctx
- c.rotate(by:.degrees(-Shaft.degrees(v)))
- let stop=Shaft.stops.contains(v),main=stop && v<=100
- let color=v==100 ? accent:ink
- let line:CGFloat=main ? 3:(stop ? 2:(v%10==0 ? 1.1:0.8))
- let h:CGFloat=main ? 9:(stop ? 7:(v%10==0 ? 5:3.5))
- c.fill(Path(roundedRect:CGRect(x:-line/2,y:-r*(hub ? 0.91:0.84),width:line,height:hub ? h*0.8:h),cornerRadius:0.45),with:.color(color.opacity(stop ? 1:0.75)))
- if stop{
- let number=Text(String(v)).font(.system(size:r*(main ? (hub ? 0.19:0.225):0.16),weight:main ? .heavy:.semibold,design:.rounded)).tracking(-0.5).foregroundColor(color.opacity(main ? 1:0.8))
- c.draw(number,at:CGPoint(x:0,y:-r*(hub ? 0.69:0.59)))
- }
- }
- }.shadow(color:light ? .white.opacity(0.68):.black,radius:0.5,y:0.65)
- }
-}
-private struct EngravedWheel:View{
- /// Cut out beforehand. Moved and clipped on the spot, the picture vanished from the window at exactly 100%, when nothing is turned.
- private static let discs:[Image]=faces.indices.map{i in
- let image=faces[i].cgImage(forProposedRect:nil,context:nil,hints:nil)!,shaft=Shaft.all[i],r=shaft.radius
- let x=CGFloat(image.width)/500,y=CGFloat(image.height)/200
- return Image(decorative:image.cropping(to:CGRect(x:(shaft.center.x-r)*x,y:(shaft.center.y-r)*y,width:2*r*x,height:2*r*y))!,scale:1)
- }
- let kind:Int
- let speed:Int
- var glide:Animation?
- var body:some View{
- let shaft=Shaft.all[kind],r=shaft.radius
-
- ZStack{
- Circle().fill(Color(hex:0x100e0c)).shadow(color:.black.opacity(0.68),radius:4,y:3)
- ZStack{
- Self.discs[kind].resizable().interpolation(.high).frame(width:2*r,height:2*r).clipShape(RotorProfile(kind:kind))
- DialScale(kind:kind,r:r)
- }.frame(width:2*r,height:2*r).rotationEffect(.degrees(Shaft.degrees(speed))).animation(glide,value:speed)
- Circle().fill(.linearGradient(colors:[.white.opacity(0.09),.clear,.black.opacity(0.08)],startPoint:.topLeading,endPoint:.bottomTrailing))
- Path{path in
- path.move(to:CGPoint(x:0,y:0));path.addLine(to:CGPoint(x:7,y:0));path.addLine(to:CGPoint(x:7,y:7));path.addLine(to:CGPoint(x:3.5,y:16));path.addLine(to:CGPoint(x:0,y:7));path.closeSubpath()
- }.fill(.linearGradient(colors:[Color(hex:0x7c2108),Color(hex:0xffbf85),fire,Color(hex:0x75200c)],startPoint:.leading,endPoint:.trailing))
- .frame(width:7,height:16).shadow(color:.black,radius:1,y:1).offset(y:4-r)
- }.frame(width:2*r,height:2*r).position(shaft.center).allowsHitTesting(false)
- }
-}
 // Stored ids 0...5 belong to the first release. Keep them stable across updates.
-private let catalogue=[6,7,8,9,10,11,12,13,14,15,1,3,0,2,4,5]
+let catalogue=[6,7,8,9,10,11,12,13,14,15,1,3,0,2,4,5]
 private let titlesOnGlass=["VARI  •  SPEED","T A P E    S P E E D","V A R I   S P E E D","S P E E D","V A R I    S P E E D","R A T E","TAPE SPEED","","TAPE RATE","VITESSE","VARI SPEED","SPEED","V A R I","PLAY RATE","TAPE SPEED","VARISPEED"]
-private struct MoonSpeed:View{
- let speed:Int
- var body:some View{
- ZStack{
- Canvas{ctx,_ in
- for i in 0..<60{
- let r:CGFloat=i%4==0 ? 1.45:0.8
- ctx.fill(Path(ellipseIn:CGRect(x:CGFloat(8+i*79%226),y:CGFloat(12+i*i*53%91),width:r,height:r)),with:.color(.white.opacity(0.48)))
- }
- ctx.translateBy(x:122,y:190)
- var arc=Path()
- arc.addArc(center:.zero,radius:174,startAngle:.degrees(-129),endAngle:.degrees(-51),clockwise:false)
- ctx.stroke(arc,with:.color(Color(hex:0x93bcdb)),lineWidth:0.7)
- for v in stride(from:10,through:200,by:5){
- var c=ctx
- c.rotate(by:.degrees(Shaft.degrees(v)/3.55))
- let major=v%25==0 || v==10
- c.fill(Path(CGRect(x:-0.5,y:-177,width:major ? 1.6:0.7,height:major ? 9:4)),with:.color(Color(hex:0xc3dcfa)))
- if [50,100,150].contains(v){c.draw(Text(String(v)).font(.system(size:10,design:.monospaced)).foregroundColor(Color(hex:0xb4d0e8)),at:CGPoint(x:0,y:-159))}
- }
- ctx.rotate(by:.degrees(Shaft.degrees(speed)/3.55))
- ctx.fill(Path(CGRect(x:-1,y:-183,width:2,height:16)),with:.color(Color(hex:0xffbe6b)))
- ctx.fill(Path(ellipseIn:CGRect(x:-3,y:-186,width:6,height:6)),with:.color(Color(hex:0xffe0a7)))
- }
- HStack{
- Image(systemName:"moon.fill")
- Spacer()
- HStack(alignment:.firstTextBaseline,spacing:4){
- Text(String(speed)).font(Lettering[7].number(47))
- Text("%").font(.system(size:21))
- }.foregroundStyle(Color(hex:0xe7f6ff)).shadow(color:.cyan.opacity(0.45),radius:5)
- Spacer()
- Image(systemName:"sparkle")
- }.font(.system(size:21)).foregroundStyle(Color(hex:0xffe1ab)).padding(.horizontal,27).offset(y:19)
- }.frame(width:244,height:106)
- }
-}
 // Use permanent hardware ids, independent of picker order.
 private struct Lettering{
  let face,digits:String
@@ -236,81 +34,6 @@ private struct Lettering{
  var label:Font{.custom(face,fixedSize:size)}
  func number(_ height:CGFloat)->Font{.custom(digits,fixedSize:height).monospacedDigit()}
 }
-private struct SpeedGlass:View{
- let kind:Int
- let speed:Int
- var lamp:Color{Color(hex:lamps[kind])}
- var roman:Bool{[1,6,9].contains(kind)}
- var body:some View{
- if kind==7{MoonSpeed(speed:speed)}
- else{
- VStack(spacing:roman ? -2:4){
- Text(titlesOnGlass[kind]).font(.custom(Lettering[kind].face,fixedSize:Lettering[kind].size*1.58)).tracking(2).lineLimit(1).minimumScaleFactor(0.78).frame(width:236)
- if [0,3,8,11,13].contains(kind){
- HStack(alignment:.bottom,spacing:8){SevenSegment(speed:speed,lamp:lamp);Text("%").font(Lettering[kind].number(43))}
- .offset(x:speed<100 ? -19:0)
- }else if kind==14{
- HStack(spacing:2){
- ForEach(Array(String(format:"%3d",speed).enumerated()),id:\.offset){_,n in
- Text(String(n)).font(.system(size:61,weight:.bold,design:.monospaced)).frame(width:47,height:68)
- .background(LinearGradient(colors:[.black.opacity(0.23),.clear,.white.opacity(0.23),.black.opacity(0.15)],startPoint:.top,endPoint:.bottom))
- .overlay(Rectangle().fill(.black.opacity(0.16)).frame(height:1))
- }
- Text("%").font(.system(size:31,weight:.bold,design:.monospaced))
- }
- }else{
- HStack(alignment:.firstTextBaseline,spacing:6){
- Text(String(speed)).font(Lettering.byID[kind] == nil ? .system(size:81,weight:kind==4 ? .light:.semibold,design:kind==5 ? .rounded:.monospaced):Lettering[kind].number(kind==6 ? 74:81)).tracking(-3)
- Text("%").font(Lettering[kind].number(40))
- }.frame(height:80)
- }
- }.foregroundStyle(lamp).shadow(color:lamp.opacity(roman || kind==14 ? 0:0.68),radius:kind==4 ? 9:5)
- }
- }
-}
-private struct PanelKey:ButtonStyle{
- let kind:Int
- var selected=false
- @Environment(\.isEnabled) private var enabled
- func makeBody(configuration:Configuration)->some View{
- let f=Finish.all[kind],letter=Lettering[kind]
- let down=selected || configuration.isPressed
- return HStack(spacing:7){
- if selected{Circle().fill(CaseStyle(kind).glow).frame(width:5,height:5).shadow(color:CaseStyle(kind).glow,radius:4)}
- configuration.label.font(.custom(letter.face,fixedSize:max(11,letter.size*1.13))).tracking(0.35).lineLimit(1)
- }.foregroundStyle(down ? CaseStyle(kind).text:f.ink).padding(.horizontal,14).frame(height:30)
- .background{
- Plate().environment(\.caseID,kind)
- if down{RoundedRectangle(cornerRadius:5).fill(.linearGradient(colors:[.black,CaseStyle(kind).shade],startPoint:.top,endPoint:.bottom))}
- }
- .overlay(RoundedRectangle(cornerRadius:5).strokeBorder(down ? f.rim.opacity(0.75):.black.opacity(0.55),lineWidth:1))
- .offset(y:down ? 0.7:0).opacity(enabled ? 1:0.44)
- }
-}
-struct Hardware:View{
- static func face(_ kind:Int)->CGImage{faces[kind].cgImage(forProposedRect:nil,context:nil,hints:nil)!}
- @Environment(\.accessibilityReduceMotion) private var reduced
- let kind:Int
- let speed:Int
- let width:CGFloat
- var glides=false // the dial turns there by itself, after a click on a number
- var lamp:Color{Color(hex:lamps[kind])}
- var body:some View{
- ZStack(alignment:.topLeading){
- Image(nsImage:faces[kind]).resizable().frame(width:500,height:200)
- if kind==3{
- let delta=Double(speed-100)
- Circle().fill(.black.opacity(max(0,-delta/110))).frame(width:17,height:17)
- .overlay(Circle().fill(.radialGradient(colors:[.white,.orange,.red,.clear],center:.center,startRadius:0,endRadius:11)).shadow(color:.red,radius:9).opacity(max(0,delta/100)))
- .position(x:313,y:22).allowsHitTesting(false).animation(reduced ? nil:.easeOut(duration:0.18),value:speed)
- }
- SpeedGlass(kind:kind,speed:speed).position(glass[kind])
- let glide:Animation?=glides && !reduced ? .easeInOut(duration:0.32):nil
- if kind==3{TitaniumWheel(speed:speed,glide:glide)}else{EngravedWheel(kind:kind,speed:speed,glide:glide)}
- }.frame(width:500,height:200).clipped().clipShape(RoundedRectangle(cornerRadius:10))
- .scaleEffect(width/500,anchor:.center).frame(width:width,height:width*0.4)
- }
-}
 /// Over a number: a drag up or right makes it larger, down or left smaller.
 struct NumberDrag:View{
  let value:()->Int,range:ClosedRange<Int>
@@ -327,109 +50,6 @@ struct NumberDrag:View{
  }
  if ended{held=nil;way=nil}
  }
- }
-}
-struct Dial:View{
- @ObservedObject var p:Player
- let wide:Bool
- @AppStorage("titaniumHardware") var kind=3
- @State private var drag:DialDrag?
- @State private var glides=false
- @State private var went=false // the last click was on a number
- var width:CGFloat{wide ? 265:198}
- /// A point of the knob's area, from the middle of the disc, in radiuses.
- private func place(_ pt:CGPoint)->CGPoint{
- let shaft=Shaft.all[kind],scale=width/500
- return CGPoint(x:(pt.x+width*0.61-shaft.center.x*scale)/(shaft.radius*scale),y:(pt.y-shaft.center.y*scale)/(shaft.radius*scale))
- }
- private func turn(_ speed:Int){
- glides=true;p.rate(speed)
- DispatchQueue.main.asyncAfter(deadline:.now()+0.4){glides=false}
- }
- var body:some View{
- Hardware(kind:kind,speed:p.speed,width:width,glides:glides)
- .overlay{
- HStack(spacing:0){
- NumberDrag(value:{p.speed},range:10...200,set:p.rate).frame(width:width*0.61,height:width*0.4).help("Drag up or down, or left and right, to change the speed · Hold ⇧ for fine control")
- .accessibilityElement().accessibilityLabel("Speed").accessibilityValue(String(p.speed)+"%")
- .accessibilityAdjustableAction{p.nudge($0 == .increment,fine:false)}
- PointerSurface(hand:{Shaft.stop(at:place($0),p.speed) != nil}){origin,pos,ended,clicks in
- if clicks>=2{if ended,!went{turn(100)};return} // a second click on a number changes nothing
- let shaft=Shaft.all[kind],scale=width/500,o=place(origin),q=place(pos),r=shaft.radius*scale
- let fine=NSEvent.modifierFlags.contains(.shift)
- if drag==nil{
- guard hypot(pos.x-origin.x,pos.y-origin.y)>3 else{ // only a click so far
- if ended{let stop=Shaft.stop(at:o,p.speed);went=stop != nil;if let stop{turn(stop)}}
- return
- }
- glides=false
- drag=DialDrag(p.speed,offset:CGPoint(x:o.x*r,y:o.y*r),radius:r,fine:fine)
- }
- let speed=drag!.update(offset:CGPoint(x:q.x*r,y:q.y*r),dx:pos.x-origin.x,dy:origin.y-pos.y,fine:fine)
- if speed != p.speed{p.rate(speed)}
- if ended{drag=nil;went=false}
- }.frame(width:width*0.39,height:width*0.4).help("Click a number to go to that speed · Turn the rim or drag the center to change it · Hold ⇧ for fine control · Double-click the center for 100%")
- .accessibilityElement().accessibilityLabel("Speed knob").accessibilityValue(String(p.speed)+"%").accessibilityAdjustableAction{p.nudge($0 == .increment,fine:false)}
- .accessibilityAction(named:"25%"){turn(25)}.accessibilityAction(named:"50%"){turn(50)}.accessibilityAction(named:"75%"){turn(75)}.accessibilityAction(named:"100%"){turn(100)}
- }
- }
- .shadow(color:.black.opacity(0.6),radius:4,y:3)
- .screws(mixer:false,kind){PanelPicker(p:p,mixerTab:false,room:$0)}
- }
-}
-struct FaderBank:View{
- @ObservedObject var p:Player
- @AppStorage("mixerHardware") private var mixer=3
- var body:some View{
- MixerFace(p:p,kind:mixer)
- .overlay(alignment:.leading){
- NumberDrag(value:{p.volume},range:0...100,set:p.setVolume).frame(width:82,height:94)
- .help("Drag up or down, or left and right, to change the volume · Hold ⇧ for fine control")
- .accessibilityHidden(true) // the fader beside it says it
- }
- .screws(mixer:true,mixer){PanelPicker(p:p,mixerTab:true,room:$0)}
- }
-}
-private struct PanelPicker:View{
- @AppStorage("caseHardware") private var skin=3
- let p:Player
- @State var mixerTab:Bool
- let room:CGFloat // the height there is for it on the screen
- @AppStorage("mixerHardware") var mixer=3
- @AppStorage("titaniumHardware") var dial=3
- var current:Int{mixerTab ? mixer:dial}
- func choose(_ id:Int){
- if mixerTab{mixer=id}else{dial=id}
- }
- func match(){let selected=current;mixer=selected;dial=selected}
- var body:some View{
- VStack(spacing:14){
- HStack(spacing:5){
- Button("Speed"){mixerTab=false}.buttonStyle(PanelKey(kind:skin,selected:!mixerTab)).accessibilityAddTraits(mixerTab ? []:.isSelected)
- Button("Volume & Transpose"){mixerTab=true}.buttonStyle(PanelKey(kind:skin,selected:mixerTab)).accessibilityAddTraits(mixerTab ? .isSelected:[])
- Spacer()
- Button("Use for Both",action:match).buttonStyle(PanelKey(kind:skin)).disabled(dial==mixer).help("Use this style for both panels")
- }
- ScrollView{
- LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:10),count:mixerTab ? 2:3),spacing:14){
- ForEach(catalogue.indices,id:\.self){index in
- let id=catalogue[index]
- let active=id==current
- let tint=CaseStyle(skin).glow
- Button{choose(id)}label:{
- VStack(alignment:.leading,spacing:5){
- Group{
- if mixerTab{
- MixerFace(p:p,kind:id).fixedSize().scaleEffect(0.47).frame(width:263.2,height:49.82)
- }else{Hardware(kind:id,speed:100,width:174)}
- }.allowsHitTesting(false).overlay(RoundedRectangle(cornerRadius:4).strokeBorder(active ? tint:.clear,lineWidth:2))
- Text(String(format:"%02d   ",index+1)+names[id]).font(.system(size:12,weight:.medium)).foregroundStyle(active ? tint:.white)
- }.contentShape(Rectangle())
- }.buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected:[])
- }
- }.padding(.vertical,4)
- }.frame(height:min(390,max(150,room-110)))
- }.frame(width:560).padding(16).background(CaseStyle(skin).shade).environment(\.colorScheme,.dark)
  }
 }
 let ivory=Color(hex:0xf9dec1), fire=Color(hex:0xff6745), carbon=Color(hex:0x241e19)
@@ -449,9 +69,6 @@ enum Stock{
  }
  /// Repeats without a visible joint in both directions.
  static func sheet(_ id:Int)->Image{Image(decorative:picture("Sheet"+String(id)),scale:scale)}
- static func panel(_ id:Int)->CGImage{picture("Plate"+String(id))}
- /// The volume and transpose panel, with the screws and the edge of the speed panel.
- static func plate(_ id:Int)->Image{Image(decorative:picture("Plate"+String(id)),scale:scale)}
  /// What the years did to a whole case panel: worn edges, faded places, old wax. It is soft, so it may be pulled to any
  /// size, and it lies on a panel once: that keeps the sheet below it from showing that it repeats.
  /// No two panels of the case age alike: each has a picture of its own, or takes the common one another way round.
@@ -486,7 +103,7 @@ private struct Etch:ViewModifier{
  @Environment(\.caseID) var id
  func body(content:Content)->some View{
  let f=Finish.all[id]
- content.foregroundStyle(f.ink).shadow(color:f.light ? .white.opacity(0.45):.black.opacity(0.85),radius:0.45,y:0.65)
+ content.foregroundStyle(f.ink).shadow(color:f.light ? .white.opacity(id==11 ? 0.22:0.45):.black.opacity(0.85),radius:0.45,y:0.65)
  }
 }
 private struct Recess:View{
@@ -495,16 +112,38 @@ private struct Recess:View{
  LinearGradient(colors:[Color(hex:0x080807),id==3 ? Color(hex:0x201e1c):CaseStyle(id).shade],startPoint:.topLeading,endPoint:.bottomTrailing)
  }
 }
+let faces:[NSImage]=names.indices.map{NSImage(contentsOf:Bundle.main.url(forResource:"Face"+String($0),withExtension:"jpg",subdirectory:"dials")!)!}
+// Optical centres of the knobs in the pictures of the old panels, measured on 700 × 280.
+private struct Shaft{
+ let center:CGPoint,radius:CGFloat
+ init(_ x:CGFloat,_ y:CGFloat,_ r:CGFloat){center=CGPoint(x:x/1.4,y:y/1.4);radius=r/1.4}
+ static let all=[Shaft(553,134,95),Shaft(544,134,98),Shaft(559,130,94),Shaft(552,134,104),Shaft(550,132,101),Shaft(563,134,99),Shaft(546,135,98),Shaft(552,137,106),Shaft(554,137,107),Shaft(546,136,97),Shaft(546,135,97),Shaft(551,136,105),Shaft(551,133,104),Shaft(554,136,107),Shaft(546,135,99),Shaft(553,136,107)]
+}
+private struct RotorProfile:Shape{
+ let kind:Int
+ func path(in rect:CGRect)->Path{
+ guard [4,6,9,10].contains(kind) else{return Path(ellipseIn:rect)}
+ var path=Path()
+ for i in 0..<720{
+ let t=Double(i)*Double.pi/360
+ let cut=kind==4 ? (cos(t*30)>0 ? 0.0:0.085):(kind==10 ? 0.092:0.122)*pow((1-cos(10*t))/2,0.74)
+ let r=rect.width*0.498*(1-cut)
+ let pt=CGPoint(x:rect.midX+r*sin(t),y:rect.midY-r*cos(t))
+ if i==0{path.move(to:pt)}else{path.addLine(to:pt)}
+ }
+ path.closeSubpath()
+ return path
+ }
+}
 struct StyleKnob:View{
  @AppStorage("caseHardware") private var id=3
- @State private var open=false
  @State private var hover=false
  var body:some View{
  let skin=CaseStyle(id)
- Button{open.toggle()}label:{
+ Button{if Desk.shared.open,Desk.shared.topic == .style{Desk.shared.close(true)}else{Desk.shared.show(.style)}}label:{
  ZStack{
  Circle().fill(skin.shade).frame(width:32,height:32)
- .overlay(Circle().strokeBorder(Finish.all[skin.id].rim.opacity(0.65),lineWidth:0.7))
+ .overlay(Circle().strokeBorder((skin.id==11 ? skin.sheen.opacity(0.42):Finish.all[skin.id].rim.opacity(0.65)),lineWidth:0.7))
  ForEach(-5...5,id:\.self){n in
  Capsule().fill(skin.text).frame(width:1,height:n%5==0 ? 3:1.6).offset(y:-13.5).rotationEffect(.degrees(Double(n)*27))
  }
@@ -512,10 +151,14 @@ struct StyleKnob:View{
  let scale=11.5/shaft.radius
  ZStack{
  Circle().fill(.black)
+ if skin.id==11{ // the white knob of its panels
+ Circle().fill(LinearGradient(colors:[Mould(11).top,Mould(11).low],startPoint:.top,endPoint:.bottom)).overlay(Circle().strokeBorder(.linearGradient(colors:[.white.opacity(0.8),.black.opacity(0.35)],startPoint:.top,endPoint:.bottom),lineWidth:0.7)).padding(0.6)
+ }else{
  Image(nsImage:faces[skin.id]).resizable().interpolation(.high).frame(width:500*scale,height:200*scale)
  .offset(x:(250-shaft.center.x)*scale,y:(100-shaft.center.y)*scale)
  .frame(width:23,height:23).clipShape(RotorProfile(kind:skin.id))
- Capsule().fill(skin.id==3 ? fire:skin.text).frame(width:1.5,height:5.5)
+ }
+ Capsule().fill(skin.id==3 || skin.id==11 ? fire:skin.text).frame(width:1.5,height:5.5)
  .overlay(Capsule().stroke(.black.opacity(0.75),lineWidth:0.6)).offset(y:-7.5)
  }.frame(width:23,height:23).shadow(color:.black,radius:1,y:1).allowsHitTesting(false)
  .rotationEffect(.degrees(hover ? 12:0))
@@ -523,42 +166,6 @@ struct StyleKnob:View{
  .animation(.easeInOut(duration:0.24),value:id)
  }.frame(width:38,height:38).contentShape(Rectangle())
  }.buttonStyle(.plain).onHover{hover=$0}.help("Choose a style").accessibilityLabel("Style knob · Choose a style")
- .popover(isPresented:$open,arrowEdge:.bottom){CasePicker()}
- }
-}
-private struct CasePicker:View{
- private static let racks:[NSImage]=(1...12).map{ n in
- guard let url=Bundle.main.url(forResource:"Rack"+String(n),withExtension:"png",subdirectory:"dials"),
- let src=CGImageSourceCreateWithURL(url as CFURL,nil),
- let cg=CGImageSourceCreateThumbnailAtIndex(src,0,[kCGImageSourceCreateThumbnailFromImageAlways:true,kCGImageSourceThumbnailMaxPixelSize:540] as CFDictionary) else{return NSImage(size:NSSize(width:176,height:80))}
- return NSImage(cgImage:cg,size:NSSize(width:cg.width,height:cg.height))
- }
- @AppStorage("caseHardware") var id=3
- @AppStorage("mixerHardware") var mixer=3
- @AppStorage("titaniumHardware") var dial=3
- func apply(_ i:Int){
- id=i;mixer=i;dial=i
- withAnimation(.timingCurve(0.3,0,0.2,1,duration:0.42)){UserDefaults.standard.set(-1,forKey:Carrier.key)} // and what the song lies on
- if let scene=styleFilms[i]{NotificationCenter.default.post(name:.styleFilmChosen,object:scene)}
- }
- var body:some View{
- VStack(alignment:.leading,spacing:12){
- HStack{Text("Style").font(.headline);Spacer();Text("You can still change each panel").font(.caption).foregroundStyle(.secondary)}
- LazyVGrid(columns:Array(repeating:GridItem(.fixed(178)),count:3),spacing:11){
- ForEach(0..<12,id:\.self){n in
- let i=catalogue[n]
- Button{apply(i)}label:{
- VStack(alignment:.leading,spacing:5){
- Image(nsImage:Self.racks[n]).resizable().interpolation(.high).scaledToFit()
- .frame(width:176,height:80).background(.black).clipShape(RoundedRectangle(cornerRadius:6))
- .overlay(RoundedRectangle(cornerRadius:6).strokeBorder(id==i ? Color(hex:0xffac7c):.clear,lineWidth:2))
- HStack{Text(String(format:"%02d  ",n+1)+names[i]);Spacer();if id==i{Image(systemName:(mixer==i && dial==i) ? "checkmark":"slider.horizontal.3")}}
- .font(.system(size:11,weight:.medium)).foregroundStyle(id==i ? Color(hex:0xffac7c):.white)
- }.frame(width:176).contentShape(Rectangle())
- }.buttonStyle(.plain).accessibilityAddTraits(id==i ? .isSelected:[])
- }
- }
- }.padding(14).background(Color(hex:0x1c1917)).environment(\.colorScheme,.dark)
  }
 }
 /// The metal of the panels, and the light on it.
@@ -574,35 +181,45 @@ struct Age:View{
  var body:some View{Image(decorative:Stock.age(id,lie),scale:1).resizable().interpolation(.high)}
 }
 struct Rim:View{
+ @Environment(\.caseID) private var id
  var bottom:CGFloat=6
  var shape:UnevenRoundedRectangle{UnevenRoundedRectangle(topLeadingRadius:6,bottomLeadingRadius:bottom,bottomTrailingRadius:bottom,topTrailingRadius:6,style:.continuous)}
- var body:some View{shape.strokeBorder(.linearGradient(colors:[.white.opacity(0.95),.black.opacity(0.3),.black.opacity(0.76)],startPoint:.top,endPoint:.bottom),lineWidth:1.2)}
+ var body:some View{shape.strokeBorder(.linearGradient(colors:[CaseStyle(id).sheen.opacity(CaseStyle(id).shine),.black.opacity(0.3),.black.opacity(0.76)],startPoint:.top,endPoint:.bottom),lineWidth:1.2)}
 }
 struct Plate:View{
  var bottom:CGFloat=6
  var lie=Stock.Lie.source
+ var wear=1.0 // less on something small, where the years of a whole panel would be pressed together
  var body:some View{
  let rim=Rim(bottom:bottom)
  ZStack{
  Metal()
- Age(lie:lie)
+ Age(lie:lie).opacity(wear)
  LinearGradient(colors:[.white.opacity(0.16),.clear,.black.opacity(0.12)],startPoint:.top,endPoint:.bottom)
  }.clipShape(rim.shape).overlay(rim)
  .shadow(color:.black.opacity(0.85),radius:2,y:2).allowsHitTesting(false)
  }
 }
+/// The line of light below a glass that is let into the case.
+private struct Lip:ViewModifier{
+ @Environment(\.caseID) private var id
+ func body(content:Content)->some View{content.shadow(color:CaseStyle(id).sheen.opacity(0.32),radius:0.5,y:0.7)}
+}
 struct GlassEdge:View{
+ @Environment(\.caseID) private var id
  var radius:CGFloat=4
- var body:some View{RoundedRectangle(cornerRadius:radius).strokeBorder(.linearGradient(colors:[.black,.black.opacity(0.7),.white.opacity(0.34)],startPoint:.top,endPoint:.bottom),lineWidth:1)}
+ var body:some View{RoundedRectangle(cornerRadius:radius).strokeBorder(.linearGradient(colors:[.black,.black.opacity(0.7),CaseStyle(id).sheen.opacity(0.36)],startPoint:.top,endPoint:.bottom),lineWidth:1)}
 }
 extension View{
  func glassPanel(_ radius:CGFloat=4)->some View{
  self.background(Recess().clipShape(RoundedRectangle(cornerRadius:radius)))
  .overlay(GlassEdge(radius:radius).allowsHitTesting(false))
- .shadow(color:.white.opacity(0.32),radius:0.5,y:0.7)
+ .modifier(Lip())
  }
  func engraved()->some View{self.modifier(Etch())}
 }
+/// Only what the label shows. The plain style of the system dims writing but not the light on its edge, and then pale metal swallows it.
+struct Bare:ButtonStyle{func makeBody(configuration:Configuration)->some View{configuration.label}}
 /// Two settings of one switch: a cap of the case's own metal slides in a dark slot and carries the name of the setting that is on.
 struct SlotSwitch<Value:Hashable>:View{
  let name:String
@@ -617,42 +234,32 @@ struct SlotSwitch<Value:Hashable>:View{
  let cell=(width-6)/CGFloat(choices.count)
  let at=choices.firstIndex{$0.0==value} ?? 0
  ZStack(alignment:.leading){
- Plate(bottom:4).overlay(RoundedRectangle(cornerRadius:4).strokeBorder(.black.opacity(0.45),lineWidth:0.5))
+ Group{
+  if id==11{Mould(11).face.clipShape(RoundedRectangle(cornerRadius:4)).overlay(RoundedRectangle(cornerRadius:4).strokeBorder(Mould(11).edge(false),lineWidth:1)).shadow(color:.black.opacity(0.85),radius:2,y:2)} // white, like its other keys
+  else{Plate(bottom:4,wear:0.3).overlay{if [1,6,10,12,14].contains(id){RoundedRectangle(cornerRadius:4).fill(LinearGradient(colors:[.white.opacity(0.2),.white.opacity(0.09)],startPoint:.top,endPoint:.bottom))}}}
+ }.overlay(RoundedRectangle(cornerRadius:4).strokeBorder(.black.opacity(0.45),lineWidth:0.5))
  .frame(width:cell,height:height-6).offset(x:3+cell*CGFloat(at))
  HStack(spacing:0){
  ForEach(Array(choices.enumerated()),id:\.offset){i,choice in
  Button{value=choice.0}label:{
  ZStack{
- Text(choice.1).foregroundStyle(CaseStyle(id).text.opacity(0.55)).opacity(i==at ? 0:1)
- Text(choice.1).engraved().opacity(i==at ? 1:0)
- }.font(.system(size:12,weight:.semibold)).lineLimit(1).frame(width:cell,height:height).contentShape(Rectangle())
- }.buttonStyle(.plain)
+ Word(choice.1,cap:8.1).foregroundStyle(CaseStyle(id).text.opacity(0.55)).opacity(i==at ? 0:1)
+ if id==11{Word(choice.1,cap:8.1).foregroundStyle(Mould(11).ink).opacity(i==at ? 1:0)}else{Word(choice.1,cap:8.1).engraved().opacity(i==at ? 1:0)}
+ }.minimumScaleFactor(0.8).padding(.horizontal,4).opacity(enabled ? 1:0.62).frame(width:cell,height:height).contentShape(Rectangle())
+ }.buttonStyle(Bare())
  }
  }.padding(.horizontal,3)
  }.frame(width:width,height:height).glassPanel()
- .opacity(enabled ? 1:0.78)
+ .brightness(enabled ? 0:-0.05)
  .animation(reduced ? nil:.spring(duration:0.2,bounce:0.12),value:at)
  .accessibilityRepresentation{Picker(name,selection:$value){ForEach(Array(choices.enumerated()),id:\.offset){Text($1.1).tag($1.0)}}}
  }
 }
-struct TransportKey:ButtonStyle{
- @Environment(\.caseID) private var id
- var keyDown=false
- @Environment(\.accessibilityReduceMotion) private var reduced
- func makeBody(configuration:Configuration)->some View{
- let pressed=configuration.isPressed || keyDown
- return configuration.label.font(.system(size:15,weight:.bold)).foregroundStyle(carbon).frame(width:40,height:40)
- .background(AngularGradient(colors:[0x9a8775,0xfff1d9,0xaf9b85,0xe8d6c2,0x9b8674,0xffefd9,0xa99682,0xf5e3ce,0x9a8775].map{Color(hex:$0)},center:.center),in:Circle())
- .overlay(Circle().fill(CaseStyle(id).glow.opacity(id==3 ? 0:0.21)).allowsHitTesting(false))
- .overlay(Circle().strokeBorder(.white.opacity(0.45),lineWidth:1)).scaleEffect(pressed ? 0.966:1)
- .offset(y:pressed ? 1.8:0)
- .padding(2).background(.black,in:Circle()).shadow(color:.white.opacity(0.75),radius:0.5,y:1).shadow(color:.black.opacity(0.6),radius:pressed ? 0:2,y:pressed ? 0:2).animation(reduced ? nil:(pressed ? .easeOut(duration:0.055):.spring(duration:0.22,bounce:0.19)),value:pressed)
- }
-}
 /// The fader of the small window, with the cap of the chosen mixer.
 struct MiniGain:View{
- @AppStorage("mixerHardware") private var mixer=3
+ @AppStorage("volumeHardware") private var kind=3
  @Environment(\.caseID) private var skin
+ private var mixer:Int{Slot.near(kind==Slot.blank ? skin:kind)}
  @ObservedObject var p:Player
  static let travel:CGFloat=44,rest:CGFloat=8 // how far the cap goes, and the room above it
  static func level(_ y:CGFloat)->Int{Int(((rest+travel-y)/travel*100).rounded())}
@@ -666,7 +273,7 @@ struct MiniGain:View{
  .help("Drag up or down to change the volume · Double-click for 100%")
  .accessibilityElement(children:.ignore).accessibilityLabel("Volume").accessibilityValue("\(p.volume)%")
  .accessibilityAdjustableAction{direction in p.setVolume(p.volume+(direction == .increment ? 5:-5))}
- Text("\(p.volume)").font(.system(size:10,weight:.semibold,design:.monospaced)).foregroundStyle(CaseStyle(skin).text.opacity(0.85)).fixedSize().frame(width:26,height:13)
+ Text("\(p.volume)").opacity(p.muted ? 0.4:1).font(.system(size:10,weight:.semibold,design:.monospaced)).foregroundStyle(CaseStyle(skin).text.opacity(0.85)).fixedSize().frame(width:26,height:13)
  .overlay(NumberDrag(value:{p.volume},range:0...100,set:{p.setVolume($0)})).help("Drag to change the volume").accessibilityHidden(true)
  }.environment(\.finishID,mixer)
  }
@@ -674,8 +281,8 @@ struct MiniGain:View{
 func prepareStudioSurfaces(){
  DispatchQueue.global(qos:.utility).async{
  let set=UserDefaults.standard
- let skin=CaseStyle(set.object(forKey:"caseHardware") as? Int ?? 3).id,mixer=set.object(forKey:"mixerHardware") as? Int ?? 3
- _ = Stock.sheet(skin);for lie in Stock.Lie.allCases{_ = Stock.age(skin,lie)};_ = Stock.plate(mixer)
+ let skin=CaseStyle(set.object(forKey:"caseHardware") as? Int ?? 3).id
+ _ = Stock.sheet(skin);for lie in Stock.Lie.allCases{_ = Stock.age(skin,lie)}
  prepareStudioDisc()
  }
 }
@@ -708,39 +315,12 @@ private struct Finish {
  .init(0xffedd3,0xffe4b5,0x201910,0xb62816,0xb4b1ab),
  .init(0xffe6cb,0xf3e4c4,0x3a2013,0xb83c18,0xd08a63)]
 }
+private struct StillKey:EnvironmentKey{static let defaultValue=false}
 private struct FinishKey:EnvironmentKey{static let defaultValue=3}
-private extension EnvironmentValues{
+extension EnvironmentValues{
+ /// Only a picture of a panel: nothing on it can be touched.
+ var still:Bool{get{self[StillKey.self]}set{self[StillKey.self]=newValue}}
  var finishID:Int{get{self[FinishKey.self]}set{self[FinishKey.self]=newValue}}
-}
-private struct MixerShell:View{
- let kind:Int
- var body:some View{
- Stock.plate(kind).resizable().interpolation(.high)
- .clipShape(RoundedRectangle(cornerRadius:5.3)).shadow(color:.black.opacity(0.65),radius:3,y:2).allowsHitTesting(false)
- }
-}
-private struct Legend:View{
- @Environment(\.finishID) private var theme
- private var finish:Finish{Finish.all[theme]}
- let title:String
- let value:String
- var body:some View{
- VStack(spacing:3){
- Text(title).tracking(Lettering[theme].tracking).font(Lettering[theme].label).lineLimit(1).minimumScaleFactor(0.8)
- Text(value).font(Lettering[theme].number(17)).lineLimit(1).minimumScaleFactor(0.85)
- }.foregroundStyle(finish.ink).shadow(color:(finish.light ? Color.white:Color.black).opacity(0.65),radius:0.35,y:0.75)
- }
-}
-private struct MixerFace:View{
- @ObservedObject var p:Player
- let kind:Int
- var body:some View{
- HStack(spacing:12){
- GainStrip(p:p)
- Rectangle().fill(.black.opacity(0.45)).frame(width:1,height:83).shadow(color:.white,radius:0.4,x:1)
- PitchStrip(p:p)
- }.padding(.trailing,18).background(MixerShell(kind:kind)).environment(\.finishID,kind)
- }
 }
 private struct CraftCap:View{
  let kind:Int
@@ -830,91 +410,5 @@ private struct Rail:View{
  private var finish:Finish{Finish.all[theme]}
  var body:some View{
  Capsule().fill(.black).overlay(Capsule().strokeBorder(.linearGradient(colors:[.black,finish.rim],startPoint:.top,endPoint:.bottom),lineWidth:1.5)).shadow(color:finish.rim.opacity(0.9),radius:0.5,y:1)
- }
-}
-struct GainStrip:View{
- @Environment(\.finishID) private var theme
- private var finish:Finish{Finish.all[theme]}
- @ObservedObject var p:Player
- var body:some View{
- let value=p.volume
- HStack(spacing:2){
- Legend(title:"VOLUME",value:"\(value)%").frame(width:65)
- ZStack{
- Rail().frame(width:7,height:84).offset(x:-11)
- Canvas{ctx,_ in
- for i in 0...20{
- let y=47-CGFloat(i-10)*3.6
- let w:CGFloat=i%5==0 ? 8:4
- ctx.fill(Path(CGRect(x:46,y:y,width:w,height:1)),with:.color(finish.ink))
- if i%5==0{ctx.draw(Text(String(i*5)).font(Lettering[theme].number(9.5)).foregroundColor(finish.ink),at:CGPoint(x:56,y:y),anchor:.leading)}
- }
- }
- GraphiteCap(horizontal:false).offset(x:-11,y:36-CGFloat(value)*0.72)
- }.frame(width:76,height:94)
- .overlay(PointerSurface{_,pos,_,clicks in p.setVolume(clicks>=2 ? 100:Int(((83-pos.y)/0.72).rounded()))})
- .help("Drag up or down to change the volume · Double-click for 100%")
- .accessibilityElement(children:.ignore).accessibilityLabel("Volume").accessibilityValue("\(value)%")
- .accessibilityAdjustableAction{direction in p.setVolume(value+(direction == .increment ? 1:-1))}
- }.frame(width:177,height:106)
- }
-}
-private struct TuningScale:View{
- @Environment(\.finishID) private var theme
- private var finish:Finish{Finish.all[theme]}
- let position:CGFloat
- var body:some View{
- let shape=RoundedRectangle(cornerRadius:3)
- Canvas{ctx,_ in
- for i in -24...24{
- let x=170+CGFloat(i)*6.5
- let h:CGFloat=i%6==0 ? 10:(i%2==0 ? 7:5)
- ctx.fill(Path(CGRect(x:x-0.35,y:23-h,width:0.7,height:h)),with:.color(finish.scale))
- if i%12==0{ctx.draw(Text(String(i/2)).font(Lettering[theme].number(9.5)).foregroundColor(finish.scale),at:CGPoint(x:x+(i==0 ? 5:0),y:8))}
- }
- }.frame(width:340,height:27)
- .background(LinearGradient(colors:[finish.glass.opacity(0.55),finish.glass,finish.glass,finish.glass.opacity(0.83)],startPoint:.top,endPoint:.bottom))
- .overlay{
- Rectangle().fill(.linearGradient(colors:[finish.accent.opacity(0.7),finish.accent,finish.accent.opacity(0.8)],startPoint:.leading,endPoint:.trailing))
- .frame(width:1.8,height:25).shadow(color:.black.opacity(0.44),radius:0.7,x:1.4,y:0.5).offset(x:position)
- }
- .overlay(LinearGradient(colors:[.black.opacity(0.32),.white.opacity(0.16),.clear,.clear,.black.opacity(0.12)],startPoint:.top,endPoint:.bottom))
- .clipShape(shape).overlay(shape.strokeBorder(.black.opacity(0.8))).shadow(color:.white,radius:0.6,y:1)
- }
-}
-struct PitchStrip:View{
- @Environment(\.finishID) private var theme
- private var finish:Finish{Finish.all[theme]}
- @ObservedObject var p:Player
- @State private var grab:CGFloat?
- var semitoneText:String{"\(p.semitones) semitone"+(abs(p.semitones)==1 ? "":"s")}
- var body:some View{
- let position=CGFloat(p.semitones)*13
- VStack(spacing:5){
- VStack(spacing:3){
- ZStack{
- Rail().frame(width:324,height:7)
- GraphiteCap(horizontal:true).offset(x:position)
- }.frame(width:340,height:35)
- TuningScale(position:position)
- }
- .overlay(PointerSurface{origin,pos,ended,clicks in
- let dx=origin.x-170-position
- let shift=grab ?? ((origin.y<35 && abs(dx)<=21) ? dx:0)
- grab=ended ? nil:shift
- p.transpose(clicks>=2 ? 0:Int(((pos.x-170-shift)/13).rounded()))
- }).help("Drag left or right to transpose · Double-click for the original key")
- .accessibilityElement(children:.ignore).accessibilityLabel("Transpose").accessibilityValue(semitoneText)
- .accessibilityAdjustableAction{direction in p.transpose(p.semitones+(direction == .increment ? 1:-1))}
- HStack(spacing:10){
- Button{p.transpose(0)}label:{
- HStack(spacing:7){
- Text("TRANSPOSE").tracking(Lettering[theme].tracking).font(Lettering[theme].label)
- Text(p.semitones==0 ? "0":String(format:"%+d",p.semitones)).font(Lettering[theme].number(14)).frame(width:30)
- Text("ST").tracking(Lettering[theme].tracking).font(Lettering[theme].label)
- }.foregroundStyle(finish.ink).shadow(color:(finish.light ? Color.white:Color.black).opacity(0.65),radius:0.3,y:0.7)
- }.buttonStyle(.plain).help("Back to the original key").accessibilityLabel("Transpose \(semitoneText), click to reset")
- }.frame(width:340)
- }.frame(height:106)
  }
 }

@@ -81,6 +81,8 @@ private struct Wound:View,Animatable{
 /// The waveform while a song is edited. It is the whole file; what is cut away stays where it is, as a grey clip,
 /// until that is chosen and deleted as well. In the small window only the two ends can be moved; in full screen the song can be cut and pieces taken out.
 struct EditTape:View{
+ @Environment(\.caseID) private var skin
+ private var ivory:Color{CaseStyle(skin).text}
  var start:Double,span:Double
  var expansion:CGFloat
  @ObservedObject var p:Player
@@ -230,7 +232,13 @@ struct EditTape:View{
   GeometryReader{box in
    let q=plan(box.size),s=q.spans,active=grip ?? over
    ZStack(alignment:.topLeading){
-    Canvas{ctx,size in draw(ctx,size,q,active)}
+    // what stands still is drawn once; while the song plays only the border between played and to come goes on
+    ZStack{
+     Canvas{ctx,size in ground(ctx,size,q)}
+     Canvas{ctx,size in sound(ctx,size,q,ink.opacity(0.6))}.modifier(TapePast(head:p.head,place:place(q),past:false))
+     Canvas{ctx,size in sound(ctx,size,q,ink)}.modifier(TapePast(head:p.head,place:place(q),past:true))
+     Canvas{ctx,size in marks(ctx,size,q,active)}
+    }
     .background(Color.black.opacity(0.36)).frame(width:q.w,height:q.h).part("plot").offset(y:q.top)
     PointerSurface(scaling:{factor,fraction in p.scale(factor,fraction)},panning:{p.pan($0)},gutter:Wave.gutter,shapes:{pt in
      guard !p.editSaving else{return nil}
@@ -256,7 +264,7 @@ struct EditTape:View{
     .help(help(active))
     Group{
      if let i=seam(q.cuts){Wound(x:s[i].1,arms:(Self.arm(s[i]),Self.arm(s[i+1])),tint:Self.tint,fall:fall,part:part).frame(width:q.w,height:q.h).offset(y:q.top)}
-     pin(q,active).opacity(seam(q.cuts) != nil && !raised && !blading ? 0:1) // its line makes way for the cut
+     Color.clear.frame(width:q.w,height:q.h).overlay(alignment:.topLeading){Following(head:p.head){pin(q,active)}}.opacity(seam(q.cuts) != nil && !raised && !blading ? 0:1) // its line makes way for the cut
      if draft != nil{
       Text(String(format:"%+.2f s",amount)).font(.system(size:11,weight:.semibold,design:.monospaced)).foregroundStyle(Self.tint)
       .padding(.horizontal,7).padding(.vertical,4).background(.black.opacity(0.9),in:RoundedRectangle(cornerRadius:4))
@@ -273,8 +281,7 @@ struct EditTape:View{
     }
     if expansion<0.5{bar.opacity(Double(1-2*expansion)).frame(width:q.w,alignment:.trailing).offset(x:-4,y:q.top+q.h-27)}
    }.frame(width:q.w,height:box.size.height,alignment:.topLeading).clipShape(Wave.Gutters(width:Wave.gutter))
-   .overlay(alignment:.topLeading){blade(q)}
-   .onChange(of:armed(q)){turn+=1}
+   .overlay(alignment:.topLeading){Following(head:p.head){blade(q).onChange(of:armed(q)){turn+=1}}}
    .onChange(of:p.slashed){slash()}
    .onChange(of:blading){aim=blading ? spot.x:nil;grip=nil;turn+=1}
   }
@@ -350,12 +357,12 @@ struct EditTape:View{
     Button{p.addMark()}label:{Image(systemName:"bookmark").frame(width:18,height:18).contentShape(Rectangle())}.foregroundStyle(ivory).help("Mark this place  (B)").accessibilityLabel("Mark this place")
     Button{p.undoEdit()}label:{Image(systemName:"arrow.uturn.backward").frame(width:18,height:18).contentShape(Rectangle())}
     .foregroundStyle(ivory.opacity(p.editPast.isEmpty ? 0.3:1)).disabled(p.editPast.isEmpty).help("Undo  (⌘Z)").accessibilityLabel("Undo")
-    Button("Reset"){p.resetEdit()}.foregroundStyle(ivory.opacity(p.canReset ? 1:0.3)).disabled(!p.canReset).help("Back to the whole song, before any cut")
-    Button("Cancel"){p.cancelEdit()}.foregroundStyle(ivory).help("Leave the song as it was  (Esc)")
-    Button{p.askEdit()}label:{Text("Done").foregroundStyle(.black.opacity(0.85)).padding(.horizontal,11).frame(height:18).background(Self.tint,in:RoundedRectangle(cornerRadius:4)).contentShape(Rectangle())}
+    Button{p.resetEdit()}label:{Word("Reset",cap:6.8)}.buttonStyle(LowKey(side:6,height:17)).padding(-2.5).disabled(!p.canReset).help("Back to the whole song, before any cut")
+    Button{p.cancelEdit()}label:{Word("Cancel",cap:6.8)}.buttonStyle(LowKey(side:6,height:17)).padding(-2.5).help("Leave the song as it was  (Esc)")
+    Button{p.askEdit()}label:{Word("DONE")}.buttonStyle(GlowKey(size:9.4,height:17,side:8)).accessibilityLabel("Done")
    }
   }.buttonStyle(.plain).font(.system(size:11,weight:.semibold)).padding(.horizontal,8).frame(height:24)
-  .background(.black.opacity(0.86),in:RoundedRectangle(cornerRadius:6)).fixedSize()
+  .background(.black.opacity(0.86),in:RoundedRectangle(cornerRadius:4)).overlay(GlassEdge()).fixedSize()
  }
  private func clock(_ t:Double)->String{guard t.isFinite else{return ""};let v=Int((t*10).rounded());return String(format:"%d:%02d.%d",v/600,(v/10)%60,v%10)}
  private func help(_ g:Grip?)->String{
@@ -372,34 +379,41 @@ struct EditTape:View{
   ctx.fill(Path(CGRect(x:r.minX,y:0,width:r.width,height:1)),with:.color(.white.opacity(0.16)))
   ctx.fill(Path(CGRect(x:r.minX,y:r.maxY-1.2,width:r.width,height:1.2)),with:.color(.black.opacity(0.4)))
  }
- private func draw(_ ctx:GraphicsContext,_ size:CGSize,_ q:Plan,_ active:Grip?){
-  let w=q.w,h=size.height,mid=h/2,s=q.spans,pieces=q.cuts.pieces,whole=p.editWhole
-  guard !pieces.isEmpty,whole>0 else{return}
-  let fresh=seam(q.cuts),pick=fresh != nil && landed != p.slashed?.id ? nil:p.editPick // chosen when the blade is through
+ private func place(_ q:Plan)->TapePlace{TapePlace(width:q.w,begin:q.begin,shown:q.d)}
+ /// The piece that is chosen: when it was cut just now, as soon as the blade is through.
+ private func chosenPiece(_ q:Plan)->Int?{full && !(seam(q.cuts) != nil && landed != p.slashed?.id) ? p.editPick:nil}
+ private func ground(_ ctx:GraphicsContext,_ size:CGSize,_ q:Plan){
+  let w=q.w,h=size.height,s=q.spans,full=full,pick=chosenPiece(q)
+  guard !q.cuts.pieces.isEmpty,p.editWhole>0 else{return}
   var grid=Path()
   for i in 1..<4{let y=h*Double(i)/4;grid.move(to:CGPoint(x:0,y:y));grid.addLine(to:CGPoint(x:w,y:y))}
   ctx.stroke(grid,with:.color(ink.opacity(0.11)),lineWidth:0.6)
   for (i,e) in s.enumerated() where e.1>0 && e.0<w{
-   let on=full && pick==i,box=Path(CGRect(x:e.0,y:0,width:max(0,e.1-e.0),height:h))
+   let on=pick==i,box=Path(CGRect(x:e.0,y:0,width:max(0,e.1-e.0),height:h))
    ctx.fill(box,with:.color(on ? Self.tint.opacity(0.15):ink.opacity(0.055)))
   }
   for (i,g) in q.gaps.enumerated() where g.1-g.0>0.3 && g.1>0 && g.0<w{
    let box=CGRect(x:g.0,y:0,width:g.1-g.0,height:h);slug(ctx,box)
    if full,p.editGap==i{ctx.fill(Path(box),with:.color(Self.tint.opacity(0.2)));ctx.stroke(Path(box.insetBy(dx:0.75,dy:0.75)),with:.color(Self.tint),lineWidth:1.5)}
   }
-  // the sound: what is played, what is chosen, what is cut away
-  let bars=Int(w*1.5),n=p.peaks.count,head=q.head(p.at)
-  var played=Path(),rest=Path(),chosen=Path()
-  if n>0{
-   for k in 0..<bars{
-    let x=Double(k)*w/Double(bars),at=q.t(x),wide=q.d/Double(bars),i=pieces.firstIndex{at>=$0.from && at<$0.to}
-    guard at>=0,at<whole else{continue}
-    let a=min(n-1,Int(at/whole*Double(n))),b=min(n,max(a+1,Int((at+wide)/whole*Double(n))))
-    let height=max(0.6,Double(Player.level(p.peaks,a,b))*(mid-7)),bar=CGRect(x:x,y:mid-height,width:0.57,height:height*2)
-    if i==nil{continue}else if full,pick==i{chosen.addRect(bar)}else if x<head{played.addRect(bar)}else{rest.addRect(bar)}
-   }
-   ctx.fill(rest,with:.color(ink.opacity(0.6)));ctx.fill(played,with:.color(ink));ctx.fill(chosen,with:.color(Self.tint))
+ }
+ /// The sound itself in one colour, or if there is none the chosen piece in its own.
+ private func sound(_ ctx:GraphicsContext,_ size:CGSize,_ q:Plan,_ ink:Color?){
+  let w=q.w,mid=size.height/2,pieces=q.cuts.pieces,whole=p.editWhole,peaks=p.peaks,n=peaks.count,bars=Int(w*1.5),pick=chosenPiece(q)
+  guard !pieces.isEmpty,whole>0,n>0,ink != nil || pick != nil else{return}
+  var all=Path()
+  for k in 0..<bars{
+   let x=Double(k)*w/Double(bars),at=q.t(x),wide=q.d/Double(bars)
+   guard at>=0,at<whole,let i=pieces.firstIndex(where:{at>=$0.from && at<$0.to}),(pick==i)==(ink==nil) else{continue}
+   let a=min(n-1,Int(at/whole*Double(n))),b=min(n,max(a+1,Int((at+wide)/whole*Double(n))))
+   let height=max(0.6,Double(Player.level(peaks,a,b))*(mid-7));all.addRect(CGRect(x:x,y:mid-height,width:0.57,height:height*2))
   }
+  ctx.fill(all,with:.color(ink ?? Self.tint))
+ }
+ private func marks(_ ctx:GraphicsContext,_ size:CGSize,_ q:Plan,_ active:Grip?){
+  let w=q.w,h=size.height,s=q.spans,fresh=seam(q.cuts),full=full
+  guard !q.cuts.pieces.isEmpty,p.editWhole>0 else{return}
+  sound(ctx,size,q,nil)
   // [ and ]
   for (i,e) in s.enumerated(){
    for (side,x) in [(0,e.0),(1,e.1)]{
@@ -421,6 +435,8 @@ struct EditTape:View{
 }
 
 private struct EditWriting:View{
+ @Environment(\.caseID) private var skin
+ private var ivory:Color{CaseStyle(skin).text}
  var body:some View{
   ProgressView().controlSize(.small);Text("Writing the file…").foregroundStyle(ivory).fixedSize()
   Button("Cancel"){Edit.stop()}.foregroundStyle(ivory).help("Stop writing; the song stays as it was")
@@ -428,22 +444,21 @@ private struct EditWriting:View{
 }
 /// In full screen the keys of the edit stand where the loop is otherwise.
 struct EditKeys:View{
+ @Environment(\.caseID) private var skin
+ private var ivory:Color{CaseStyle(skin).text}
  @ObservedObject var p:Player
- private func line()->some View{Rectangle().fill(ivory.opacity(0.22)).frame(width:1,height:19)}
  private func key(_ title:String,_ on:Bool=true,_ act:@escaping()->Void)->some View{
-  Button(action:act){Text(title).tracking(1.2).padding(.horizontal,14).frame(height:36).contentShape(Rectangle())}.foregroundStyle(ivory.opacity(on ? 1:0.32)).disabled(!on)
+  Button(action:act){Word(title)}.buttonStyle(LowKey(side:13)).disabled(!on)
  }
  var body:some View{
-  HStack(spacing:0){
+  HStack(spacing:-2){
    if p.editSaving{HStack(spacing:12){EditWriting()}.padding(.horizontal,14).frame(height:36)}
    else{
-    Button{p.undoEdit()}label:{Image(systemName:"arrow.uturn.backward").font(.system(size:14,weight:.semibold)).frame(width:46,height:36).contentShape(Rectangle())}
-    .foregroundStyle(ivory.opacity(p.editPast.isEmpty ? 0.32:1)).disabled(p.editPast.isEmpty).help("Undo  (⌘Z)").accessibilityLabel("Undo")
-    line()
+    Button{p.undoEdit()}label:{Image(systemName:"arrow.uturn.backward").font(.system(size:14,weight:.semibold)).frame(width:18)}
+    .buttonStyle(LowKey()).disabled(p.editPast.isEmpty).help("Undo  (⌘Z)").accessibilityLabel("Undo")
     key("RESET",p.canReset){p.resetEdit()}.help("Back to the whole song, before any cut").accessibilityLabel("Reset")
-    line()
     key("CANCEL"){p.cancelEdit()}.help("Leave the song as it was  (Esc)").accessibilityLabel("Cancel")
-    Button{p.askEdit()}label:{Text("DONE").tracking(1.2).foregroundStyle(.black.opacity(0.85)).padding(.horizontal,18).frame(height:28).background(EditTape.tint,in:RoundedRectangle(cornerRadius:4)).padding(4).contentShape(Rectangle())}
+    Button{p.askEdit()}label:{Word("DONE")}.buttonStyle(GlowKey(size:10.5,height:29,side:15)).padding(2.5).padding(.leading,2)
     .accessibilityLabel("Done")
    }
   }.buttonStyle(.plain).fixedSize()

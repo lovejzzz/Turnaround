@@ -13,6 +13,26 @@ private final class Wanted:@unchecked Sendable{
  init(_ p:Player,_ id:UUID){self.p=p;self.id=id}
  var still:Bool{Thread.isMainThread ? p?.ticket==id:DispatchQueue.main.sync{p?.ticket==id}}
 }
+/// What has to follow the song, and only that.
+struct Following<Content:View>:View{
+ @ObservedObject var head:Head
+ @ViewBuilder let content:()->Content
+ var body:some View{content()}
+}
+/// The place in the song, apart from everything else about it.
+final class Head:ObservableObject{
+ final class Second:ObservableObject{@Published fileprivate(set) var now=0}
+ /// One waveform is going over into the next.
+ final class Fade:ObservableObject{}
+ let second=Second(),fade=Fade()
+ /// Told of every step, also while nobody can see the window.
+ let moved=PassthroughSubject<Double,Never>()
+ /// Whether anything of the window can be seen. If not, the song goes on and nothing is drawn.
+ var seen=true{didSet{if seen,!oldValue{objectWillChange.send();fade.objectWillChange.send();count()}}}
+ private(set) var at=0.0
+ fileprivate func go(_ t:Double){if seen{objectWillChange.send()};at=t;if seen{count()};moved.send(t)}
+ private func count(){let s=at.isFinite ? Int(at):0;if s != second.now{second.now=s}}
+}
 class Player: ObservableObject {
  @Published var marks=[TapeMark]()
  @Published var edit:Cuts?{didSet{if edit==nil{editPast=[];editPick=nil;editGap=nil;slashed=nil;slipping=false;blading=false;editMarks=[]}}} // the whole file is on, with the pieces of the song
@@ -57,7 +77,7 @@ class Player: ObservableObject {
  let timer=Timer(timeInterval:1/60,repeats:true){[weak self] timer in
  guard let self else{timer.invalidate();return}
  self.advanceMotion()
- self.objectWillChange.send()
+ self.head.objectWillChange.send()
  if self.isPlaying || (self.velocity==0 && self.outgoing.isEmpty){
  timer.invalidate();self.settling=nil
  }
@@ -71,10 +91,11 @@ class Player: ObservableObject {
  let target=isPlaying ? 200*Double(pitch.rate):0
  let next=velocity+min(1,dt/(isPlaying ? 0.16:0.20))*(target-velocity)
  velocity = reduced || next<1 ? 0:next
- discAngle=(discAngle+velocity*dt).truncatingRemainder(dividingBy:360)
+ discAngle=(discAngle+velocity*dt).truncatingRemainder(dividingBy:360*64)
  if !outgoing.isEmpty{
  handoff=reduced ? 1:min(1,(now-changeTime)/0.52)
  if handoff>=1{outgoing=[]}
+ if head.seen{head.fade.objectWillChange.send()}
  }
  }
  let engine=AVAudioEngine(), node=AVAudioPlayerNode(), pitch=AVAudioUnitTimePitch()
@@ -82,7 +103,15 @@ class Player: ObservableObject {
  var audio:AVAudioFile?
  var temporary:URL?
  @Published var peaks=[Float]()
- @Published var at=0.0{didSet{follow()}}
+ /// Where the song is. While it plays that changes forty times a second, and only what shows it is drawn anew: that listens
+ /// to `head`. Every other change, by hand or by a key, is told to all who look at the player.
+ let head=Head()
+ var at:Double{
+ get{head.at}
+ set{if !beating{objectWillChange.send()};head.go(newValue);follow()}
+ }
+ private var beating=false
+ private func beat(_ t:Double){beating=true;at=t;beating=false}
  @Published var speed=100
  @Published var region:ClosedRange<Double>?
  private var generation=0
@@ -100,6 +129,19 @@ class Player: ObservableObject {
  offset=max(0,min(1-1/zoom,focus-anchor/zoom))
  }
  @Published var volume=100
+ /// The volume stays where it is, only nothing is heard.
+ @Published var muted=false{didSet{if muted != oldValue{applyGain()}}}
+ private(set) var lastShift=0,lastSpeed=75 // what the keys for the original go back to
+ func shiftOnOff(){transpose(semitones==0 ? lastShift:0)}
+ func practiceOnOff(){rate(speed==100 ? lastSpeed:100)}
+ // What the boards show of the sound. They ask for it only while they are to be seen.
+ private(set) lazy var ear=Ear(engine)
+ private var listeners=Set<ObjectIdentifier>()
+ func hears(_ who:AnyObject,_ yes:Bool){
+ let was=listeners.isEmpty
+ if yes{listeners.insert(ObjectIdentifier(who))}else if was{return}else{listeners.remove(ObjectIdentifier(who))}
+ if yes || was != listeners.isEmpty{ear?.listen(!listeners.isEmpty,hz:engine.outputNode.outputFormat(forBus:0).sampleRate)}
+ }
  @Published var semitones=0
  @Published var sourceKey:Int?
  var targetKey:Int?{sourceKey.map{($0+semitones+12)%12}}
@@ -109,11 +151,11 @@ class Player: ObservableObject {
  transpose(delta>6 ? delta-12:delta)
  }
  func transpose(_ steps:Int){
- semitones=max(-12,min(12,steps))
+ semitones=max(-12,min(12,steps));if semitones != 0{lastShift=semitones}
  pitch.pitch=studio ? Float(semitones*100):0;if isPlaying{route()}else{readyFine()}
  }
  func setVolume(_ v:Int){
- volume=max(0,min(100,v));applyGain()
+ volume=max(0,min(100,v));if muted{muted=false}else{applyGain()}
  }
  @Published var studio=false
  var activeLoop:ClosedRange<Double>?{studio ? region:nil}
@@ -129,7 +171,7 @@ class Player: ObservableObject {
  if reschedule{begin()}else if isPlaying{route()}else{readyFine()}
  }
  func rate(_ n:Int){
- speed=min(200,max(10,n));pitch.rate=studio ? Float(speed)/100:1
+ speed=min(200,max(10,n));if speed != 100{lastSpeed=speed};pitch.rate=studio ? Float(speed)/100:1
  if isPlaying{route()}else{readyFine()}
  }
  /// The next step of 5 (`fine`: 1) percent.
@@ -189,6 +231,13 @@ class Player: ObservableObject {
  }
  /// What is left to do once the sound stops: the song was taken out of the library while it was playing.
  var parting:(()->Void)?
+ /// The song came to its end by itself, and nothing of it is being practised.
+ var finished:(()->Void)?
+ private func over(){
+ at=0;placed=false
+ let on=parting==nil && activeLoop==nil && edit==nil && !holding
+ part();if on{DispatchQueue.main.async{[weak self] in if let self,!self.isPlaying{self.finished?()}}}
+ }
  private func part(){DispatchQueue.main.async{[weak self] in if let self,!self.isPlaying,let last=self.parting{self.parting=nil;last()}}}
  func dispose(){
  parting=nil;remember();halt();engine.stop();audio=nil;song=nil;standby?.cancel();standby=nil;for v in voices{v.empty()}
@@ -425,7 +474,7 @@ class Player: ObservableObject {
  let lo=Int((r?.lowerBound ?? 0)*hz),hi=min(song.clip.n,Int(((r?.upperBound ?? duration)*hz).rounded()))
  return .init(from:max(0,min(hi-1,Int(from*hz))),rate:Double(speed)/100,steps:semitones,lo:lo,hi:hi,loops:r != nil)
  }
- private var gain:Float{Float(volume)/100}
+ private var gain:Float{muted ? 0:Float(volume)/100}
  private func applyGain(){for v in voices{v.node.volume=gain};node.volume=gain}
  private func fadeNode(in up:Bool){
  let id=generation
@@ -466,7 +515,7 @@ class Player: ObservableObject {
  node.scheduleSegment(f,startingFrame:first,frameCount:frames,at:nil,completionCallbackType:active == nil ? .dataPlayedBack:.dataConsumed){[weak self] _ in
  DispatchQueue.main.async{
  guard let self=self,id==self.generation else{return}
- if let r=active{enqueue(r.lowerBound)}else{self.halt();self.at=0;self.placed=false;self.part()}
+ if let r=active{enqueue(r.lowerBound)}else{self.halt();self.over()}
  }
  }
  }
@@ -590,11 +639,11 @@ class Player: ObservableObject {
  var unseen=false
  func tick(){
  guard isPlaying else{return}
- if onNode{guard let t=nodeTime() else{return};if !holding && !unseen{at=t}}
+ if onNode{guard let t=nodeTime() else{return};if !holding && !unseen{beat(t)}}
  else if let s=live?.stream{
  let pos=min(duration,s.position)
- if !holding && !unseen{at=pos}
- if s.finished{halt();at=0;placed=false;part();return}
+ if !holding && !unseen{beat(pos)}
+ if s.finished{halt();over();return}
  // Running low: let the system unit take over before the sound stops, and try again further on.
  if !s.complete,s.buffered<(s.deep ? 0.2:0.06){
  strikes+=1;next?.cancel();next=nil
@@ -893,6 +942,114 @@ struct PointerSurface:NSViewRepresentable {
  func makeNSView(context:Context)->Surface{let v=Surface();updateNSView(v,context:context);return v}
  func updateNSView(_ v:Surface,context:Context){v.gutter=gutter;v.cursor=cursor;v.hand=hand;v.shapes=shapes;v.turn=turn;v.scaling=scaling;v.panning=panning;v.zones=zones;v.send=handle}
 }
+/// What lies below the waveform: the grid, and the ground of a loop.
+private struct TapeGround:View,Equatable{
+ let start:Double,span:Double,begin:Double,shown:Double,range:ClosedRange<Double>?,ink:Color,amber:Color
+ var body:some View{
+  Canvas{ctx,size in
+   let w=size.width,h=size.height
+   var grid=Path()
+   let level=log2(1/span)
+   let ticks=40*pow(2.0,floor(level))
+   var minor=Path()
+   for i in Int(floor(start*ticks))...Int(ceil((start+span)*ticks)){
+    let x=(Double(i)/ticks-start)*w/span
+    let line=CGRect(x:x,y:0,width:0.6,height:h)
+    if i.isMultiple(of:2){grid.move(to:line.origin);grid.addLine(to:CGPoint(x:x,y:h))}
+    else{minor.addRect(line)}
+   }
+   ctx.fill(minor,with:.color(ink.opacity(0.11*(level-floor(level)))))
+   for i in 1..<4{let y=h*Double(i)/4;grid.move(to:CGPoint(x:0,y:y));grid.addLine(to:CGPoint(x:w,y:y))}
+   ctx.stroke(grid,with:.color(ink.opacity(0.11)),lineWidth:0.6)
+   if let r=range{
+    let a=w*(r.lowerBound-begin)/shown,b=w*(r.upperBound-begin)/shown
+    let selection=Path(CGRect(x:a,y:3,width:b-a,height:h-6))
+    ctx.fill(selection,with:.color(amber.opacity(0.12)))
+    ctx.stroke(selection,with:.color(amber),lineWidth:1.2)
+   }
+  }
+ }
+}
+/// The waveform in one colour, and what is in a loop in amber.
+private struct TapeBars:View,Equatable{
+ let peaks:[Float],outgoing:[Float],handoff:Double,start:Double,span:Double,begin:Double,shown:Double,range:ClosedRange<Double>?,ink:Color,amber:Color
+ var body:some View{
+  Canvas{ctx,size in
+   let w=size.width,mid=size.height/2,bars=max(1,Int(w*1.5)),n=peaks.count,oldCount=outgoing.count
+   guard n>0 else{return}
+   var plain=Path(),loop=Path()
+   for i in 0..<bars{
+    let x=Double(i)*w/Double(bars)
+    let index=min(n-1,Int((start+Double(i)/Double(bars)*span)*Double(n)))
+    let end=min(n,max(index+1,Int((start+Double(i+1)/Double(bars)*span)*Double(n))))
+    var peak=Player.level(peaks,index,end)
+    if oldCount>0{
+     let f=min(1,max(0,(handoff*1.22-x/w)/0.22))
+     if f<1{
+      let a=min(oldCount-1,index*oldCount/n)
+      let b=min(oldCount,max(a+1,end*oldCount/n))
+      let old=Player.level(outgoing,a,b)
+      peak=old+(peak-old)*Float(f*f*(3-2*f))
+     }
+    }
+    let height=max(0.6,Double(peak)*(mid-7))
+    let bar=CGRect(x:x,y:mid-height,width:0.57,height:height*2)
+    if range?.contains(begin+x*shown/w)==true{loop.addRect(bar)}else{plain.addRect(bar)}
+   }
+   ctx.fill(plain,with:.color(ink))
+   ctx.fill(loop,with:.color(amber))
+  }
+ }
+}
+/// The waveform with the playhead. It is drawn only when it changes: while a song plays, just the line between what was played
+/// and what comes goes on. It lies over an empty ground, so that nothing around it has to find its place anew.
+private struct TapePlot:View{
+ @ObservedObject var p:Player
+ @ObservedObject var fade:Head.Fade
+ let start:Double,span:Double,begin:Double,shown:Double,width:CGFloat,range:ClosedRange<Double>?,ink:Color,amber:Color
+ private func bars(_ ink:Color)->some View{TapeBars(peaks:p.peaks,outgoing:p.outgoing,handoff:p.handoff,start:start,span:span,begin:begin,shown:shown,range:range,ink:ink,amber:amber).equatable()}
+ var body:some View{
+  let place=TapePlace(width:width,begin:begin,shown:shown)
+  Color.black.opacity(0.36).overlay{
+   ZStack(alignment:.topLeading){
+    TapeGround(start:start,span:span,begin:begin,shown:shown,range:range,ink:ink,amber:amber).equatable()
+    bars(ink).modifier(TapePast(head:p.head,place:place,past:true))
+    bars(ink.opacity(0.6)).modifier(TapePast(head:p.head,place:place,past:false))
+    TapePin(head:p.head,place:place)
+   }
+  }.contentShape(Rectangle())
+ }
+}
+struct TapePlace{
+ let width:CGFloat,begin:Double,shown:Double
+ func head(_ at:Double)->Double{width*(at-begin)/shown}
+ /// Between two bars, never through one.
+ func cut(_ at:Double)->Double{let w=Double(width),bars=Double(max(1,Int(w*1.5)));return min(w+1,max(0,(head(at)*bars/w).rounded(.up)*w/bars))}
+}
+struct TapePast:ViewModifier{
+ @ObservedObject var head:Head
+ let place:TapePlace,past:Bool
+ func body(content:Content)->some View{let cut=place.cut(head.at);return content.clipShape(TapeCut(from:past ? 0:cut,to:past ? cut:Double(place.width)+1))}
+}
+private struct TapePin:View{
+ @ObservedObject var head:Head
+ let place:TapePlace
+ var body:some View{
+  let x=place.head(head.at),w=Double(place.width)
+  TapeHead(x:min(w-2,max(2,x)),width:w,there:x >= -0.1 && x<=w+0.1).fill(.white)
+ }
+}
+struct TapeCut:Shape{let from:Double,to:Double;func path(in r:CGRect)->Path{Path(CGRect(x:from,y:-1,width:max(0,to-from),height:r.height+2))}}
+/// The playhead with its flag.
+private struct TapeHead:Shape{
+ let x:Double,width:Double,there:Bool
+ func path(in r:CGRect)->Path{
+  guard there else{return Path()}
+  let pin=min(width-5,max(5,x));var t=Path()
+  t.move(to:CGPoint(x:pin-5,y:0));t.addLine(to:CGPoint(x:pin+5,y:0));t.addLine(to:CGPoint(x:pin+5,y:7));t.addLine(to:CGPoint(x:x,y:12));t.addLine(to:CGPoint(x:pin-5,y:7));t.closeSubpath()
+  t.addRect(CGRect(x:x-0.8,y:1,width:1.6,height:r.height-2));return t
+ }
+}
 struct Wave:View,Animatable{
  // Interpolate the two endpoints together so the pin stays at the same screen x.
  var start:Double
@@ -931,69 +1088,13 @@ struct Wave:View,Animatable{
  private var tape:some View{
  GeometryReader{box in
  let w=max(1,box.size.width),d=max(0.00001,p.duration)*span,begin=start*p.duration
- let plot=Canvas{ctx,size in
- let h=size.height,mid=h/2
- let head=w*(p.at-begin)/d
- var grid=Path()
- let level=log2(1/span)
- let ticks=40*pow(2.0,floor(level))
- var minor=Path()
- for i in Int(floor(start*ticks))...Int(ceil((start+span)*ticks)){
- let x=(Double(i)/ticks-start)*w/span
- let line=CGRect(x:x,y:0,width:0.6,height:h)
- if i.isMultiple(of:2){grid.move(to:line.origin);grid.addLine(to:CGPoint(x:x,y:h))}
- else{minor.addRect(line)}
- }
- ctx.fill(minor,with:.color(ink.opacity(0.11*(level-floor(level)))))
- for i in 1..<4{let y=h*Double(i)/4;grid.move(to:CGPoint(x:0,y:y));grid.addLine(to:CGPoint(x:w,y:y))}
- ctx.stroke(grid,with:.color(ink.opacity(0.11)),lineWidth:0.6)
  let r=draft ?? p.shownRange
- if let r=r{
- let a=w*(r.lowerBound-begin)/d,b=w*(r.upperBound-begin)/d
- let selection=Path(CGRect(x:a,y:3,width:b-a,height:h-6))
- ctx.fill(selection,with:.color(amber.opacity(0.12)))
- ctx.stroke(selection,with:.color(amber),lineWidth:1.2)
- }
- let bars=Int(w*1.5),n=p.peaks.count
- var played=Path(),remaining=Path(),loopBars=Path()
- if n>0{
- for i in 0..<bars{
- let x=Double(i)*w/Double(bars)
- let index=min(n-1,Int((start+Double(i)/Double(bars)*span)*Double(n)))
- let end=min(n,max(index+1,Int((start+Double(i+1)/Double(bars)*span)*Double(n))))
- var peak=Player.level(p.peaks,index,end)
- let oldCount=p.outgoing.count
- if oldCount>0{
- let f=min(1,max(0,(p.handoff*1.22-x/w)/0.22))
- if f<1{
- let a=min(oldCount-1,index*oldCount/n)
- let b=min(oldCount,max(a+1,end*oldCount/n))
- let old=Player.level(p.outgoing,a,b)
- peak=old+(peak-old)*Float(f*f*(3-2*f))
- }
- }
- let height=max(0.6,Double(peak)*(mid-7))
- let bar=CGRect(x:x,y:mid-height,width:0.57,height:height*2)
- if r?.contains(begin+x*d/w)==true{loopBars.addRect(bar)}
- else if x<head{played.addRect(bar)}else{remaining.addRect(bar)}
- }
- ctx.fill(played,with:.color(ink))
- ctx.fill(remaining,with:.color(ink.opacity(0.6)))
- ctx.fill(loopBars,with:.color(amber))
- }
- guard head >= -0.1 && head<=w+0.1 else{return}
- let x=min(w-2,max(2,head))
- ctx.fill(Path(CGRect(x:x-0.8,y:1,width:1.6,height:h-2)),with:.color(.white))
- let pin=min(w-5,max(5,x))
- var flag=Path();flag.move(to:CGPoint(x:pin-5,y:0));flag.addLine(to:CGPoint(x:pin+5,y:0));flag.addLine(to:CGPoint(x:pin+5,y:7));flag.addLine(to:CGPoint(x:x,y:12));flag.addLine(to:CGPoint(x:pin-5,y:7));flag.closeSubpath()
- ctx.fill(flag,with:.color(.white))
- }.background(Color.black.opacity(0.36)).contentShape(Rectangle())
  let selectionRange=draft ?? p.shownRange
  let top=p.crown(expansion),height=max(1,box.size.height-Self.foot*expansion-top)
  let zones=selectionRange.map{TrimZones(left:($0.lowerBound-begin)*w/d,right:($0.upperBound-begin)*w/d,width:w)}
  let active=edge ?? hoverEdge
  ZStack(alignment:.topLeading){
- plot.frame(width:w,height:height).part("plot").offset(y:top)
+ TapePlot(p:p,fade:p.head.fade,start:start,span:span,begin:begin,shown:d,width:w,range:r,ink:ink,amber:amber).frame(width:w,height:height).part("plot").offset(y:top)
  if let r=selectionRange, expansion>0.01 {
  let lo=w*(r.lowerBound-begin)/d,hi=w*(r.upperBound-begin)/d
  let left=max(0,lo),right=min(w,hi)
@@ -1148,6 +1249,13 @@ struct Crawl:View{
   }
  }
 }
+/// Where the song is and how long it is, in seconds. It is written anew once a second.
+private struct Clock:View{
+ @ObservedObject var second:Head.Second
+ let duration:Double
+ private func text(_ s:Int)->String{String(format:"%d:%02d",s/60,s%60)}
+ var body:some View{Text(text(second.now)+" / "+text(Int(duration)))}
+}
 struct Deck:View {
  @Environment(\.caseID) private var skin
  private var ivory:Color{CaseStyle(skin).text}
@@ -1158,7 +1266,7 @@ struct Deck:View {
  let wide:Bool
  var phase:CGFloat=1
  var available:CGFloat=1400
- var bankWidth:CGFloat{560+12+265}
+ var bankWidth:CGFloat{Slot.allCases.reduce(-12){$0+$1.width+12}}
  var bankScale:CGFloat{min(1,max(0.25,(available-265)/bankWidth))}
  var reveal:CGFloat{min(1,max(0,(phase-0.18)/0.82))}
 
@@ -1167,12 +1275,11 @@ struct Deck:View {
  var title:String{player.title}
  var artist:String{player.problem.isEmpty ? player.artist:player.problem}
  var format:String{player.file?.pathExtension.uppercased() ?? ""}
- func clock(_ sec:Double)->String{String(format:"%d:%02d",Int(sec)/60,Int(sec)%60)}
  var body:some View{
  VStack(spacing:10){
  HStack(spacing:12*reveal){
  HStack(spacing:12){
- Tray(player:player,size:wide ? 78+20*phase:78,skin:CaseStyle(skin).id)
+ Tray(player:player,size:wide ? 78+20*phase:78,skin:CaseStyle(skin).id,changes:wide)
  .anchorPreference(key:DiscAnchor.self,value:.bounds){$0}.part("record")
  VStack(alignment:.leading,spacing:4){
  HStack{Circle().fill(fire).frame(width:5,height:5).shadow(color:fire,radius:3);Text(format).font(.system(size:10,weight:.bold,design:.monospaced)).tracking(1.5).foregroundStyle(fire)}.part("kind")
@@ -1186,8 +1293,7 @@ struct Deck:View {
  }.padding(.horizontal,12).frame(height:86+20*phase).glassPanel().part("display")
  if reveal>0{
  HStack(spacing:12){
- FaderBank(p:player).fixedSize().part("mixer")
- Dial(p:player,wide:true).fixedSize().part("dial")
+ ForEach(Slot.allCases){BoardView(p:player,slot:$0).fixedSize().part($0.part)}
  }.fixedSize().scaleEffect(bankScale,anchor:.trailing)
  .frame(width:bankWidth*bankScale*reveal,alignment:.trailing).clipped().opacity(reveal)
  .allowsHitTesting(phase>=0.999)
@@ -1205,35 +1311,32 @@ struct Deck:View {
  func transportKeys(_ wide:Bool)->some View{
  VStack(spacing:5){
  HStack(spacing:18){
- if wide{Button{player.seek(player.at-5)}label:{Image(systemName:"gobackward.5")}.buttonStyle(TransportKey()).help("Back 5 seconds").part("back")}
+ if wide{Button{player.seek(player.at-5)}label:{Image(systemName:"gobackward.5")}.buttonStyle(TransportKey(sign:18)).help("Back 5 seconds").part("back")}
  Button{player.toggle()}label:{Image(systemName:player.isPlaying ? "pause.fill":"play.fill").contentTransition(.symbolEffect(.replace)).animation(reduced ? nil:.easeOut(duration:0.14),value:player.isPlaying)}.buttonStyle(TransportKey(keyDown:player.spaceDown)).accessibilityLabel(player.isPlaying ? "Pause":"Play").disabled(player.duration==0).part("play")
- if wide{Button{player.seek(player.at+5)}label:{Image(systemName:"goforward.5")}.buttonStyle(TransportKey()).help("Forward 5 seconds").part("forward")}
+ if wide{Button{player.seek(player.at+5)}label:{Image(systemName:"goforward.5")}.buttonStyle(TransportKey(sign:18)).help("Forward 5 seconds").part("forward")}
  }
- Text(clock(player.at)+" / "+clock(player.duration)).font(.system(size:12,weight:.medium,design:.monospaced)).foregroundStyle(fire).padding(.horizontal,8).padding(.vertical,3).glassPanel(3).part("time")
+ Clock(second:player.head.second,duration:player.duration).font(.system(size:12,weight:.medium,design:.monospaced)).foregroundStyle(fire).padding(.horizontal,8).padding(.vertical,3).glassPanel(3).part("time")
  }
  }
  var transport:some View{
  ZStack{
  HStack{
- Text("ZOOM").tracking(2).engraved().part("zoomword")
- HStack(spacing:14){
- Button{player.zoomAtPin(0.5)}label:{Image(systemName:"minus.magnifyingglass")}
- Button{player.zoomAtPin(1/player.zoom)}label:{Text(String(format:"%.1f×",player.zoom)).monospacedDigit()}.help("Reset zoom")
- Button{player.zoomAtPin(2)}label:{Image(systemName:"plus.magnifyingglass")}
- }.buttonStyle(.plain).foregroundStyle(ivory).padding(10).glassPanel().part("zoom")
+ Word("ZOOM").engraved().part("zoomword")
+ HStack(spacing:0){
+ Button{player.zoomAtPin(0.5)}label:{Image(systemName:"minus.magnifyingglass").font(.system(size:13,weight:.semibold))}.buttonStyle(LowKey(side:9))
+ Button{player.zoomAtPin(1/player.zoom)}label:{Word(String(format:"%.1f×",player.zoom)).frame(width:44,height:36).contentShape(Rectangle())}.buttonStyle(.plain).foregroundStyle(ivory).help("Reset zoom")
+ Button{player.zoomAtPin(2)}label:{Image(systemName:"plus.magnifyingglass").font(.system(size:13,weight:.semibold))}.buttonStyle(LowKey(side:9))
+ }.glassPanel().part("zoom")
  Button{player.addMark()}label:{
- HStack(spacing:7){Image(systemName:"bookmark");Text("MARK").tracking(1.2)}
- .foregroundStyle(ivory).padding(.horizontal,10).frame(height:36).contentShape(Rectangle())
- }.buttonStyle(.plain).help(player.fullEdit ? "Mark this place  (M)":"Mark this place  (B)").accessibilityLabel("Mark this place").disabled(player.duration==0 || player.editSaving).opacity(player.editSaving ? 0.4:1)
+ HStack(spacing:7){Image(systemName:"bookmark").font(.system(size:12,weight:.semibold));Word("MARK")}
+ }.buttonStyle(LowKey()).help(player.fullEdit ? "Mark this place  (M)":"Mark this place  (B)").accessibilityLabel("Mark this place").disabled(player.duration==0 || player.editSaving).opacity(player.editSaving ? 0.4:1)
  .glassPanel().part("mark").padding(.leading,6)
  Spacer()
  if player.edit != nil{EditKeys(p:player).glassPanel().part("loop")}else{
  HStack(spacing:0){
  Button{player.toggleLoop()}label:{
- HStack(spacing:7){Image(systemName:"repeat");Text("LOOP").tracking(1.2)}
- .foregroundStyle(player.region==nil ? ivory:fire).padding(.horizontal,10).frame(height:36).contentShape(Rectangle())
- }.buttonStyle(.plain).help(player.region==nil ? "Loop from the playhead  (L)":"Clear the loop  (L)").accessibilityLabel(player.region==nil ? "Loop "+player.secondsText:"Clear the loop").disabled(player.duration==0)
- Rectangle().fill(ivory.opacity(0.22)).frame(width:1,height:19)
+ HStack(spacing:7){Image(systemName:"repeat").font(.system(size:12,weight:.semibold));Word("LOOP")}
+ }.buttonStyle(LowKey(on:player.region != nil)).help(player.region==nil ? "Loop from the playhead  (L)":"Clear the loop  (L)").accessibilityLabel(player.region==nil ? "Loop "+player.secondsText:"Clear the loop").disabled(player.duration==0)
  LoopLength(p:player)
  }.glassPanel().part("loop")
  }
@@ -1244,12 +1347,14 @@ struct Deck:View {
 }
 
 struct LoopLength:View{
+ @Environment(\.caseID) private var skin
+ private var fire:Color{CaseStyle(skin).glow}
  @ObservedObject var p:Player
  @State var start:Double?
  @State var hover=false
  var body:some View{
  HStack(spacing:4){
- Text(p.secondsText).monospacedDigit()
+ Word(p.secondsText)
  Image(systemName:"chevron.up.chevron.down").font(.system(size:9,weight:.bold))
  }.frame(width:70,height:36).foregroundStyle(hover || start != nil ? .white:fire)
  .background(fire.opacity(hover || start != nil ? 0.18:0.04))

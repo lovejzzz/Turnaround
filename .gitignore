@@ -12,3 +12,6 @@ __pycache__/
 /scenes/9.png
 /scenes/10.png
 /scenes/11.png
+/media/r*.pack
+/cabinet/N*.heic
+/cabinet/rowN*.heic

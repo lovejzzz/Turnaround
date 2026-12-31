@@ -16,7 +16,7 @@ final class Remote{
  Publishers.MergeMany(p.$isPlaying.map{_ in ()}.eraseToAnyPublisher(),p.$duration.map{_ in ()}.eraseToAnyPublisher(),p.$image.map{_ in ()}.eraseToAnyPublisher(),p.$speed.map{_ in ()}.eraseToAnyPublisher(),p.$studio.map{_ in ()}.eraseToAnyPublisher())
  .debounce(for:.milliseconds(60),scheduler:RunLoop.main).sink{[weak self] in self?.tell()}.store(in:&watching)
  // Control Center counts on by itself; it only needs to hear of jumps
- p.$at.sink{[weak self] t in guard let self,self.begun,!self.p.holding,abs(t-self.said.at-self.said.rate*(ProcessInfo.processInfo.systemUptime-self.said.when))>0.7 else{return};self.tell(t)}.store(in:&watching)
+ p.head.moved.sink{[weak self] t in guard let self,self.begun,!self.p.holding,abs(t-self.said.at-self.said.rate*(ProcessInfo.processInfo.systemUptime-self.said.when))>0.7 else{return};self.tell(t)}.store(in:&watching)
  }
  private func on(_ command:MPRemoteCommand,_ act:@escaping(Player,MPRemoteCommandEvent)->Void){
  command.addTarget{[weak p] event in

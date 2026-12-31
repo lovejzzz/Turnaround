@@ -121,14 +121,17 @@ private struct Thumb:View{
 struct Tick:View{
  enum Mark{case on,off,some}
  let mark:Mark
+ var side:CGFloat=16
  @Environment(\.caseID) private var skin
  var body:some View{
  let glow=CaseStyle(skin).glow
  ZStack{
- RoundedRectangle(cornerRadius:3.5).fill(mark == .off ? Color.black.opacity(0.55):glow)
- RoundedRectangle(cornerRadius:3.5).strokeBorder(.white.opacity(mark == .off ? 0.34:0.25),lineWidth:1)
- if mark != .off{Image(systemName:mark == .on ? "checkmark":"minus").font(.system(size:9.5,weight:.black)).foregroundStyle(Color(hex:0x1b1512))}
- }.frame(width:16,height:16)
+ // let into the case or the glass; when it is on there is light in it
+ RoundedRectangle(cornerRadius:3).fill(LinearGradient(colors:[Color(hex:0x080807),CaseStyle(skin).shade],startPoint:.topLeading,endPoint:.bottomTrailing))
+ if mark != .off{RoundedRectangle(cornerRadius:2).fill(RadialGradient(colors:[glow.mixed(.white,0.34),glow,glow.mixed(.black,0.16)],center:UnitPoint(x:0.46,y:0.44),startRadius:0,endRadius:side*0.72)).padding(1.5)}
+ RoundedRectangle(cornerRadius:3).strokeBorder(LinearGradient(colors:[CaseStyle(skin).sheen.opacity(0.24),CaseStyle(skin).sheen.opacity(0.5)],startPoint:.top,endPoint:.bottom),lineWidth:1)
+ if mark != .off{Image(systemName:mark == .on ? "checkmark":"minus").font(.system(size:side*0.58,weight:.heavy)).foregroundStyle(Color(hex:0x1b1512))}
+ }.frame(width:side,height:side)
  }
 }
 struct Chooser:View{
@@ -182,10 +185,10 @@ struct Chooser:View{
  }.foregroundStyle(ivory).glassPanel()
  options
  HStack(spacing:12){
- Button(action:close){Text("Cancel").font(.system(size:14,weight:.semibold)).foregroundStyle(ivory).frame(width:96,height:36).glassPanel().contentShape(Rectangle())}.buttonStyle(.plain).keyboardShortcut(.cancelAction)
+ Button(action:close){Word("Cancel",cap:9).foregroundStyle(ivory).frame(width:96,height:40).background(LowFace().padding(2.5)).glassPanel().contentShape(Rectangle())}.buttonStyle(.plain).keyboardShortcut(.cancelAction)
  Button{go(picked)}label:{
- HStack{Image(systemName:gather ? "plus":"arrow.down.to.line");Text(gather ? "Make a Playlist":picked.isEmpty ? "Download":"Download "+picked.count.formatted()+" "+words(picked.count)).monospacedDigit()}
- }.buttonStyle(GraphiteDownload(hovered:false,ready:ready,running:false)).keyboardShortcut(.defaultAction).disabled(!ready)
+ HStack{Image(systemName:gather ? "plus":"arrow.down.to.line");Word(gather ? "Make a Playlist":picked.isEmpty ? "Download":"Download "+picked.count.formatted()+" "+words(picked.count))}
+ }.buttonStyle(MainKey(ready:ready)).keyboardShortcut(.defaultAction).disabled(!ready)
  }
  }
  .padding(16).frame(width:wide ? 660:470,height:min(wide ? 720:560,max(400,room)))
@@ -226,7 +229,7 @@ struct Chooser:View{
  private func title(_ name:String,_ rows:[Choice])->some View{
  Button{flip(rows)}label:{
  HStack(spacing:9){Tick(mark:mark(rows));Text(name.uppercased()).tracking(1.5).font(.system(size:10,weight:.bold,design:.monospaced));Text("\(rows.count)").font(.system(size:10,design:.monospaced)).foregroundStyle(ivory.opacity(0.55));Spacer()}
- .padding(.horizontal,12).frame(height:30).background(Color(hex:0x221e1b)).contentShape(Rectangle())
+ .padding(.horizontal,12).frame(height:30).background(CaseStyle(skin).shade.mixed(.black,0.25)).contentShape(Rectangle())
  }.buttonStyle(.plain).accessibilityRepresentation{Toggle(name,isOn:Binding(get:{mark(rows) == .on},set:{_ in flip(rows)}))}
  }
  private func line(_ row:Choice)->some View{

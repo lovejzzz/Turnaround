@@ -234,7 +234,7 @@ final class Stage{
   for (x,y,length) in [(0,0,118),(a/2-40,b/2-40,80),(a-52,b-52,52)] as [(CGFloat,CGFloat,CGFloat)]{
    if let l=cut(leaf,CGRect(x:leaf.isWide ? y:x,y:0,width:length,height:barHeight),.plain){put(l,CGRect(x:x,y:0,width:length,height:barHeight),CGRect(x:y,y:0,width:length,height:barHeight),in:top)}
   }
-  part("library",.lifted,leaf,in:shelf);part("search",.round(5),leaf,.trail,in:shelf);keys(leaf,in:on(1,.wide))
+  part("library",.lifted,leaf,in:shelf);part("search",.round(5),leaf,.trail,in:shelf);part("autoplay",.round(2),leaf,.trail,in:shelf);keys(leaf,in:on(1,.wide))
   content("list",trail:172,leaf,in:on(1,.wide))
   if extras.film==nil{ // a video, or no film
    if let bs=s["banner"],let bw=w["banner"]{
@@ -251,11 +251,11 @@ final class Stage{
   part("format",.lifted,leaf,in:source);part("type",.round(4),leaf,in:source);bar("download",56,170,56,leaf,in:source)
   part("preview",.round(8),leaf,in:source)
   // the display and the waveform; where the display makes room the mixer comes in, fixed to its right end
-  part("record",Carrier.now.round ? .disc:.round(5),leaf,in:deck);part("kind",.lifted,leaf,in:deck);part("title",.lifted,leaf,in:deck);part("artist",.lifted,leaf,in:deck)
+  part("record",Look.now.round ? .disc:.round(5),leaf,in:deck);part("kind",.lifted,leaf,in:deck);part("title",.lifted,leaf,in:deck);part("artist",.lifted,leaf,in:deck)
   trace(leaf,in:on(3,.wide))
   guard let display=s["display"],let shown=w["display"],let play=s["play"] else{return}
   if let r=s["gain"]{part("gain",.lifted,leaf,.trail,in:deck,wide:CGRect(x:shown.maxX-(display.maxX-r.minX),y:shown.midY-r.height/2,width:r.width,height:r.height))}
-  for name in ["mixer","dial"]{if let r=w[name]{part(name,.plain,leaf,.trail,in:guests,small:CGRect(x:ds.maxX+r.minX-shown.maxX,y:ds.minY+r.minY-dw.minY,width:r.width,height:r.height))}}
+  for name in Slot.allCases.map(\.part){if let r=w[name]{part(name,.plain,leaf,.trail,in:guests,small:CGRect(x:ds.maxX+r.minX-shown.maxX,y:ds.minY+r.minY-dw.minY,width:r.width,height:r.height))}}
   for name in ["zoomword","zoom","mark","loop"]{if let r=w[name]{ // up from below the edge
    part(name,name=="zoomword" ? .lifted:.round(4),leaf,in:guests,small:CGRect(x:name=="loop" ? ds.maxX-(dw.maxX-r.minX):r.minX-dw.minX+ds.minX,y:ds.maxY+8+r.minY-(w["zoom"]?.minY ?? r.minY),width:r.width,height:r.height))
   }}
@@ -428,6 +428,7 @@ final class Flight{
  /// Photographs the window as it is, then sets off and lets macOS begin.
  func prepare(_ go:@escaping()->Void){
   guard !busy else{return}
+  if Desk.shared.topic != nil{Desk.shared.leave();DispatchQueue.main.asyncAfter(deadline:.now()+0.05){self.prepare(go)};return} // the choice is not in the picture
   let entering=window?.styleMask.contains(.fullScreen)==false
   guard let window,let screen=window.screen,window.isVisible,!window.isMiniaturized,!NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,entering || home != nil else{go();return}
   busy=true;arrived=false;flown=false;extras=outside?() ?? Extras();var asked=false

@@ -457,7 +457,7 @@ private struct EditQuestions:ViewModifier{
   var out:[Ask.Answer]=[
    .init(title:"In Turnaround Only",kind:.main,help:"The file stays as it is, and you can change the edit at any time"){p.keepEdit()},
    .init(title:"Save as New File",help:"A second song beside this one"+slow){p.writeEdit(new:true)}]
-  if !Edit.fixed(file,film:p.hasFilm,c){out.append(.init(title:"Overwrite the File",help:"Changes the file for other apps too. The original goes to the Trash"+slow){p.writeEdit()})}
+  if !Edit.fixed(file,film:p.hasFilm,c){out.append(.init(title:"Overwrite the File",kind:.grave,help:"Changes the file for other apps too. The original goes to the Trash"+slow){p.writeEdit()})}
   return out
  }
  func body(content:Content)->some View{
