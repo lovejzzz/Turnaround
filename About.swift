@@ -4,13 +4,13 @@ import Combine
 struct Release{let version,date:String,notes:[String]}
 /// What each version brought, newest first. build.sh stops when the version it builds is missing here.
 let releases:[Release]=[
- Release(version:"1.75",date:"Dec 29, 2026",notes:[
+ Release(version:"1.75",date:"Dec 31, 2026",notes:[
   "The song now lies on one of twelve media, each in three looks: LP, 45, 78, tape reel, cassette, MiniDisc, CD, music box, 8-track, game cartridge, floppy disk and jukebox. Every style brings its own.",
   "In full screen, click the medium in the display and the banner turns into the place where you choose. The ones beside it stand on their edge and turn to the front when you click, swipe or press an arrow key.",
   "Volume, transpose and speed now each have a panel of their own, thirty-six in all. Every style has its own way to show them: meters that follow the music, a moon that fills, nixie tubes, an oscilloscope, tape reels, a strobe. Everything on them works, and new are a mute switch and a switch between shifted and original.",
   "Click any screw to change a panel: the library shows all twelve of its kind as modules you see from all sides, with their knobs, glass and circuit boards. The thirteenth is a blank plate that covers the place, for those who want less. Done or a click beside it keeps your choice, Cancel or Esc goes back. Turn on Use for All and the three change together.",
   "The knob at the top right opens the styles in the same place, in a walnut cabinet: the one you choose stands on the top shelf under its own light, the others below. In the small window it opens over the player.",
-  "They follow the song. The needle stands where the song is, tape winds from one reel to the other, and the 8-track lights the program it is on. Move to another place in the song and they go there too.",
+  "The media follow the song. The needle stands where the song is, tape winds from one reel to the other, and the 8-track lights the program it is on. Move to another place in the song and they go there too.",
   "The jukeboxes change the record when the song changes: the arm lifts, the old record goes back and the next one comes out with its own cover.",
   "Autoplay, beside the search field: when a song is over, the next one in its list follows. It is on from the start; a click turns it off. A loop, an edit and the last song of a list still end where they end.",
   "Smoother and lighter while a song plays: only what moves is drawn anew, which takes less than half the processor time. While its window is minimized or wholly covered, the app draws nothing and only plays. And a rare crash right after the start is gone.",
