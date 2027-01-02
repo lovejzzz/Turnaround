@@ -3,7 +3,8 @@ lean()    before spotdl is imported: leaves out its web server and the databases
 spotify() one connection to Spotify for everything, and its long list of query codes kept from one time to the next
 player()  what was worked out about YouTube's player is kept as well
 match()   which of several equally good recordings to take: the one heard most, always the same one
-Ready     looks a song up, and opens it, before anybody asked for the download"""
+Ready     looks a song up, and opens it, before anybody asked for the download
+video()   the same for a link to YouTube"""
 import sys,os,re,json,time,threading,types
 from pathlib import Path
 cache=Path.home()/'Library/Caches/local.tianxing.spotdlmac'
@@ -166,3 +167,36 @@ class Ready:
         SpotifyClient.init=staticmethod(init);Song.from_url=staticmethod(from_url)
         Downloader.search=find;AudioProvider.get_download_metadata=get
         threading.Thread(target=work,daemon=True).start()
+
+def video(link):
+    """Reads about the video, then waits for a line of JSON with the folder and all that yt-dlp is to be told."""
+    from concurrent.futures import Future
+    from yt_dlp import YoutubeDL
+    from yt_dlp.utils import DownloadError
+    class Quiet:
+        def debug(self,text):pass
+        info=warning=error=debug
+    ready,look=Future(),YoutubeDL.extract_info
+    def work():
+        try:
+            with YoutubeDL(dict(logger=Quiet(),ignoreconfig=True,noplaylist=True)) as y:info=look(y,link,download=False,process=False)
+            # what is on the air changes all the time
+            good=info and info.get('_type','video')=='video' and info.get('live_status') in (None,'not_live','was_live')
+            ready.set_result((info,time.time()) if good else None)
+        except BaseException:ready.set_result(None)
+    threading.Thread(target=work,daemon=True).start()
+    line=sys.stdin.readline()
+    if not line:os._exit(0)
+    go=json.loads(line);os.chdir(go['folder'])
+    nothing=os.open(os.devnull,os.O_RDONLY);os.dup2(nothing,0);os.close(nothing)
+    def known(self,url,download=True,*args,**kwargs):
+        found=ready.result() if url==link else None
+        if found and time.time()-found[1]<3000: # its addresses hold for some hours
+            try:
+                data=self.process_ie_result(found[0],download)
+                if not self._download_retcode:return data
+            except DownloadError:pass
+            self._download_retcode=0 # once more, from the start
+        return look(self,url,download,*args,**kwargs)
+    YoutubeDL.extract_info=known
+    return go['args']

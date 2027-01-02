@@ -179,18 +179,18 @@ class Job: ObservableObject {
  }
  var control:Pipe?
  func stop(){cancelling=true;status="Canceling…";control?.fileHandleForWriting.closeFile()}
- /// The song in the link field is looked up before anybody presses Download. It waits ten minutes at most.
+ /// The song or video in the link field is looked up before anybody presses Download. It waits ten minutes at most.
  private struct Ahead{let link:String,proc:Process,input:Pipe,out:Pipe}
  private var ahead:Ahead?,looking:DispatchWorkItem?,soon=""
  private func foresee(){
- let want=running ? "":normal(link).flatMap{$0.contains("/track/") ? $0:nil} ?? ""
+ let want=running ? "":normal(link).flatMap{$0.contains("/track/") || youtube($0) != nil ? $0:nil} ?? ""
  guard want != soon else{return}
  giveUp();soon=want
  guard !want.isEmpty else{return}
  let work=DispatchWorkItem{[weak self] in
  guard let self,self.soon==want,!self.running else{return}
  let proc=Process(),input=Pipe(),out=Pipe()
- proc.executableURL=runtime;proc.arguments=["-I","-u",Bundle.main.path(forResource:"runner",ofType:"py")!,want,"-"]
+ proc.executableURL=runtime;proc.arguments=["-I","-u",Bundle.main.path(forResource:youtube(want)==nil ? "runner":"youtube",ofType:"py")!,want,"-"]
  proc.environment=Job.surroundings;proc.standardInput=input;proc.standardOutput=out;proc.standardError=out
  _=fcntl(input.fileHandleForWriting.fileDescriptor,F_SETNOSIGPIPE,1)
  guard (try? proc.run()) != nil else{return}

@@ -8,6 +8,7 @@ def named(path):
     return str(path.relative_to(home)) if path.is_relative_to(home) else str(path)
 # one video:   youtube.py <link> <kind>
 # many videos: youtube.py --all <kind> <greatest height, 0 for any> <id> <id> …
+# get ready:   youtube.py <link> -     and wait: a line of JSON with the kind and the folder starts the download, the end of the input ends it all
 # kind: video, audio (the sound as YouTube has it) or audio.mp3, audio.flac … (turned into that)
 many=sys.argv[1]=='--all'
 if many:
@@ -17,19 +18,35 @@ if many:
 else:
     (link,mode),cap,ids=sys.argv[1:],0,[]
     links=[link]
+start='import sys;sys.dont_write_bytecode=True;sys.path.insert(0,sys.argv.pop(1));import fresh,quick;sys.path.pop(0);fresh.use();sys.dont_write_bytecode=False;quick.player();import yt_dlp;'
+def run(what,args,stdin):
+    return subprocess.Popen([sys.executable,'-I','-u','-c',start+what,str(Path(__file__).resolve().parent)]+args,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,stdin=stdin,text=True,errors='replace',start_new_session=True)
+ahead=None
+def leave(code):
+    if ahead:
+        try:os.killpg(ahead.pid,signal.SIGKILL)
+        except ProcessLookupError:pass
+        ahead.wait()
+    sys.exit(code)
+if mode=='-':
+    ahead=run('yt_dlp.main(quick.video(sys.argv[1]))',[link],subprocess.PIPE)
+    line=sys.stdin.readline()
+    if not line:leave(0) # nobody wants it
+    try:
+        go=json.loads(line);mode=go['format'];os.chdir(go['folder'])
+    except (ValueError,KeyError,TypeError,OSError):leave(1)
 mode,_,want=mode.partition('.')
 audio=mode=='audio'
 turned={'mp3':['mp3','--audio-quality','0'],'flac':['flac','--postprocessor-args','ExtractAudio:-sample_fmt s16'],'m4a':['m4a','--audio-quality','192K'],
         'opus':['opus','--audio-quality','192K'],'ogg':['vorbis','--audio-quality','192K'],'wav':['wav']}
-if mode not in ('video','audio') or want and (not audio or want not in turned):sys.exit(1)
+if mode not in ('video','audio') or want and (not audio or want not in turned):leave(1)
 if want and not many: # that very file may be here
     i=re.search(r'(?:v=|youtu\.be/|shorts/|live/|embed/)([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])',link)
     for path in Path.cwd().glob('*/*.'+want) if i else ():
         if path.name.endswith('['+i[1]+'] - audio.'+want) and not path.name.startswith('.') and path.stat().st_size:
             print('@local '+named(path.resolve()),flush=True)
-            sys.exit(3)
-start='import sys;sys.dont_write_bytecode=True;sys.path.insert(0,sys.argv.pop(1));import fresh,quick;sys.path.pop(0);fresh.use();sys.dont_write_bytecode=False;quick.player();import yt_dlp;yt_dlp.main()'
-cmd=[sys.executable,'-I','-u','-c',start,str(Path(__file__).resolve().parent),'--ignore-config','--no-playlist','--no-overwrites','--no-simulate','--newline','--no-colors','--concurrent-fragments','4','--progress','--progress-delta','0.5','--print','after_move:@saved %(filepath)j','--output','%(album,title).115B + %(album_artist,artist,channel,uploader|YouTube).100B/'+('.' if want else '')+'%(title).145B [%(id)s] - '+mode+'.%(ext)s','-S',('res:%d'%cap if cap else 'res')+',fps,hdr,vbr,channels,abr,asr','-f',{'m4a':'ba[ext=m4a]/','opus':'ba[acodec=opus]/'}.get(want,'')+'ba/b' if audio else 'bv+ba/b','--embed-metadata']
+            leave(3)
+cmd=['--ignore-config','--no-playlist','--no-overwrites','--no-simulate','--newline','--no-colors','--concurrent-fragments','4','--progress','--progress-delta','0.5','--print','after_move:@saved %(filepath)j','--output','%(album,title).115B + %(album_artist,artist,channel,uploader|YouTube).100B/'+('.' if want else '')+'%(title).145B [%(id)s] - '+mode+'.%(ext)s','-S',('res:%d'%cap if cap else 'res')+',fps,hdr,vbr,channels,abr,asr','-f',{'m4a':'ba[ext=m4a]/','opus':'ba[acodec=opus]/'}.get(want,'')+'ba/b' if audio else 'bv+ba/b','--embed-metadata']
 if audio:
     cmd+=['-x','--audio-format']+(turned[want] if want else ['best'])
     if want!='wav':cmd+=['--embed-thumbnail'] # a WAV file has no place for a picture
@@ -40,7 +57,11 @@ if many:
     cmd+=['--ignore-errors','--print','pre_process:@item %(id)s']
     if len(ids)>25:cmd+=['--sleep-interval','3','--max-sleep-interval','7'] # YouTube turns away who asks for hundreds at once
 cmd+=['--']+links
-p=subprocess.Popen(cmd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,stdin=subprocess.DEVNULL,text=True,errors='replace',start_new_session=True)
+if ahead and ahead.poll() is None:
+    p=ahead
+    try:p.stdin.write(json.dumps(dict(folder=os.getcwd(),args=cmd))+'\n');p.stdin.close()
+    except OSError:pass # it has ended; its exit code tells
+else:p=run('yt_dlp.main()',cmd,subprocess.DEVNULL)
 def end():
     if p.poll() is None:
         try:
@@ -79,6 +100,7 @@ def one():
         if line.startswith('@parts '):
             try:parts=max(1,len(json.loads(line[7:]) or []))
             except (ValueError,TypeError):parts=1
+            part,last=0,0.0
             continue
         print(line,flush=True)
         pct=re.search(r'\[download\]\s+([0-9.]+)%',line)
