@@ -19,9 +19,9 @@ rm -rf "$d/Resources/dials"; mkdir -p "$d/Resources/dials"; cp dials/*.png dials
 rm -rf "$d/Resources/media"; cp -R media "$d/Resources/media"; rm -f "$d/Resources/media/"r*.pack # the cases of the old style window
 rm -rf "$d/Resources/cabinet"; cp -R cabinet "$d/Resources/cabinet"
 rm -rf "$d/Resources/boards"; cp -R boards "$d/Resources/boards"
-cp fresh.py library.py listing.py runner.py engine.py youtube.py Keyhole.icns "$d/Resources/"
+cp fresh.py quick.py library.py listing.py runner.py engine.py youtube.py Keyhole.icns "$d/Resources/"
 python3 - <<'PY'
 import plistlib
-plistlib.dump(dict(CFBundleName='Turnaround',CFBundleIdentifier='local.tianxing.spotdlmac',CFBundleExecutable='Turnaround',CFBundleIconFile='Keyhole',CFBundlePackageType='APPL',CFBundleDocumentTypes=[dict(CFBundleTypeName='Audio',CFBundleTypeRole='Viewer',LSHandlerRank='Alternate',LSItemContentTypes=['public.audio','org.xiph.ogg-audio','org.xiph.flac']),dict(CFBundleTypeName='Video',CFBundleTypeRole='Viewer',LSHandlerRank='Alternate',LSItemContentTypes=['public.movie','org.matroska.mkv','org.webmproject.webm'])],CFBundleVersion='78',CFBundleShortVersionString='1.75',LSMinimumSystemVersion='14.0',CFBundleDevelopmentRegion='en',NSHighResolutionCapable=True),open('work/Turnaround.app/Contents/Info.plist','wb'))
+plistlib.dump(dict(CFBundleName='Turnaround',CFBundleIdentifier='local.tianxing.spotdlmac',CFBundleExecutable='Turnaround',CFBundleIconFile='Keyhole',CFBundlePackageType='APPL',CFBundleDocumentTypes=[dict(CFBundleTypeName='Audio',CFBundleTypeRole='Viewer',LSHandlerRank='Alternate',LSItemContentTypes=['public.audio','org.xiph.ogg-audio','org.xiph.flac']),dict(CFBundleTypeName='Video',CFBundleTypeRole='Viewer',LSHandlerRank='Alternate',LSItemContentTypes=['public.movie','org.matroska.mkv','org.webmproject.webm'])],CFBundleVersion='79',CFBundleShortVersionString='1.76',LSMinimumSystemVersion='14.0',CFBundleDevelopmentRegion='en',NSHighResolutionCapable=True),open('work/Turnaround.app/Contents/Info.plist','wb'))
 PY
 codesign -fs - work/Turnaround.app

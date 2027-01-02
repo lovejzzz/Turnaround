@@ -28,7 +28,7 @@ if want and not many: # that very file may be here
         if path.name.endswith('['+i[1]+'] - audio.'+want) and not path.name.startswith('.') and path.stat().st_size:
             print('@local '+named(path.resolve()),flush=True)
             sys.exit(3)
-start='import sys;sys.dont_write_bytecode=True;sys.path.insert(0,sys.argv.pop(1));import fresh;sys.path.pop(0);fresh.use();sys.dont_write_bytecode=False;import yt_dlp;yt_dlp.main()'
+start='import sys;sys.dont_write_bytecode=True;sys.path.insert(0,sys.argv.pop(1));import fresh,quick;sys.path.pop(0);fresh.use();sys.dont_write_bytecode=False;quick.player();import yt_dlp;yt_dlp.main()'
 cmd=[sys.executable,'-I','-u','-c',start,str(Path(__file__).resolve().parent),'--ignore-config','--no-playlist','--no-overwrites','--no-simulate','--newline','--no-colors','--concurrent-fragments','4','--progress','--progress-delta','0.5','--print','after_move:@saved %(filepath)j','--output','%(album,title).115B + %(album_artist,artist,channel,uploader|YouTube).100B/'+('.' if want else '')+'%(title).145B [%(id)s] - '+mode+'.%(ext)s','-S',('res:%d'%cap if cap else 'res')+',fps,hdr,vbr,channels,abr,asr','-f',{'m4a':'ba[ext=m4a]/','opus':'ba[acodec=opus]/'}.get(want,'')+'ba/b' if audio else 'bv+ba/b','--embed-metadata']
 if audio:
     cmd+=['-x','--audio-format']+(turned[want] if want else ['best'])

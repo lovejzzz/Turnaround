@@ -93,7 +93,7 @@ func pasted()->String{
  return text.contains(where:{$0.isWhitespace}) ? normal(text) ?? collection(text)?.url ?? text:text
 }
 class Job: ObservableObject {
- @Published var link=""{didSet{if !link.isEmpty && local != nil{local=nil;added=nil}}}
+ @Published var link=""{didSet{if !link.isEmpty && local != nil{local=nil;added=nil};foresee()}}
  let player=Player()
  @Published var videoURL:URL?
  var again:(()->Void)? // what went wrong, once more
@@ -179,7 +179,43 @@ class Job: ObservableObject {
  }
  var control:Pipe?
  func stop(){cancelling=true;status="Canceling…";control?.fileHandleForWriting.closeFile()}
+ /// The song in the link field is looked up before anybody presses Download. It waits ten minutes at most.
+ private struct Ahead{let link:String,proc:Process,input:Pipe,out:Pipe}
+ private var ahead:Ahead?,looking:DispatchWorkItem?,soon=""
+ private func foresee(){
+ let want=running ? "":normal(link).flatMap{$0.contains("/track/") ? $0:nil} ?? ""
+ guard want != soon else{return}
+ giveUp();soon=want
+ guard !want.isEmpty else{return}
+ let work=DispatchWorkItem{[weak self] in
+ guard let self,self.soon==want,!self.running else{return}
+ let proc=Process(),input=Pipe(),out=Pipe()
+ proc.executableURL=runtime;proc.arguments=["-I","-u",Bundle.main.path(forResource:"runner",ofType:"py")!,want,"-"]
+ proc.environment=Job.surroundings;proc.standardInput=input;proc.standardOutput=out;proc.standardError=out
+ _=fcntl(input.fileHandleForWriting.fileDescriptor,F_SETNOSIGPIPE,1)
+ guard (try? proc.run()) != nil else{return}
+ self.ahead=Ahead(link:want,proc:proc,input:input,out:out)
+ let end=DispatchWorkItem{[weak self] in self?.giveUp()}
+ self.looking=end;DispatchQueue.main.asyncAfter(deadline:.now()+600,execute:end)
+ }
+ looking=work;DispatchQueue.main.asyncAfter(deadline:.now()+0.4,execute:work)
+ }
+ private func giveUp(){
+ looking?.cancel();looking=nil;soon=""
+ try? ahead?.input.fileHandleForWriting.close();ahead=nil
+ }
+ /// The one that is ready, told what is wanted and where.
+ private func takeUp(_ url:String,_ format:String)->(Process,Pipe)?{
+ guard let found=ahead,found.link==url,found.proc.isRunning,(try? fm.createDirectory(at:folder,withIntermediateDirectories:true)) != nil,
+ var line=try? JSONSerialization.data(withJSONObject:["format":format,"folder":folder.path]) else{giveUp();return nil}
+ line.append(10)
+ guard (try? found.input.fileHandleForWriting.write(contentsOf:line)) != nil else{giveUp();return nil}
+ ahead=nil;giveUp()
+ control=found.input;running=true;Update.refreshNowAndThen()
+ return (found.proc,found.out)
+ }
  func launch(_ script:String,_ args:[String])->(Process,Pipe)?{
+ giveUp()
  finishedLink="";videoURL=nil;saved=nil;ready=false;detail="";error=false
  let proc=Process(), input=Pipe(), out=Pipe()
  proc.executableURL=runtime
@@ -214,7 +250,7 @@ class Job: ObservableObject {
  again=nil;whole=false
  guard let url=normal(link) else{status="Paste a valid Spotify or YouTube link";error=true;return}
  again={[weak self] in self?.start(format)}
- guard let (proc,out)=launch(youtube(link)==nil ? "runner":"youtube",[url,format]) else{return}
+ guard let (proc,out)=takeUp(url,format) ?? launch(youtube(link)==nil ? "runner":"youtube",[url,format]) else{return}
  status="Reading the link…"
  DispatchQueue.global().async {
  var log="",n=0,rest=""

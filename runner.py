@@ -1,7 +1,10 @@
+"""runner.py <link or list> <format>
+runner.py <link of a song> -     gets ready and waits. A line of JSON with the format and the folder starts the download; the end of the input ends it all."""
 import os,sys,subprocess,threading,signal,time,json
 from pathlib import Path
 url,fmt=sys.argv[1:]
 root=Path.cwd().resolve()
+waits=fmt=='-'
 home=Path.home()/'Turnaround Library'
 if not home.is_dir() and (Path.home()/'Spotider').is_dir():home=Path.home()/'Spotider'
 home=home.resolve()
@@ -14,16 +17,30 @@ def record(link):
 def fingerprint(path):
     st=path.stat()
     return [named(path),st.st_size,st.st_mtime_ns]
-if '/track/' in url:
+def have():
+    if '/track/' not in url:return
     try:
         info=json.loads(record(url).read_text())
         path=(home/info[0]).resolve()
         if path.is_file() and info==fingerprint(path):
             print("@local "+named(path),flush=True)
-            sys.exit(3)
+            return True
     except (OSError,ValueError,IndexError,TypeError):pass
-args=[sys.executable,'-I','-u',str(Path(__file__).with_name('engine.py')),'download',url,'--format',fmt,'--simple-tui','--print-errors','--threads','5','--lyrics','--yt-dlp-args=--concurrent-fragments 4 --socket-timeout 8','--output','{album} + {album-artist}/{artists} - {title}.{output-ext}']
-p=subprocess.Popen(args,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,stdin=subprocess.DEVNULL,text=True,errors='replace',start_new_session=True)
+if not waits and have():sys.exit(3)
+args=[sys.executable,'-I','-u',str(Path(__file__).with_name('engine.py')),url,fmt]
+p=subprocess.Popen(args,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,stdin=subprocess.PIPE if waits else subprocess.DEVNULL,text=True,errors='replace',start_new_session=True)
+if waits:
+    line=sys.stdin.readline()
+    try:
+        go=json.loads(line);fmt=go['format'];root=Path(go['folder']).resolve();os.chdir(root)
+        there=have()
+    except (ValueError,KeyError,TypeError,OSError):there=None # nobody wants it
+    if there is None and not line or there:
+        try:os.killpg(p.pid,signal.SIGKILL)
+        except ProcessLookupError:pass
+        p.wait();sys.exit(3 if there else 0)
+    try:p.stdin.write(line);p.stdin.close()
+    except OSError:pass # it has ended; its exit code tells
 def stop():
     sys.stdin.read()
     if p.poll() is None:

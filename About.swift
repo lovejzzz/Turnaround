@@ -4,6 +4,12 @@ import Combine
 struct Release{let version,date:String,notes:[String]}
 /// What each version brought, newest first. build.sh stops when the version it builds is missing here.
 let releases:[Release]=[
+ Release(version:"1.76",date:"Jan 2, 2027",notes:[
+  "Songs from Spotify arrive in well under half the time. Turnaround no longer asks Spotify and YouTube for the same things again and again.",
+  "It begins to look for a song as soon as its link is in the field. By the time you press Download, most of the waiting is over.",
+  "Playlists from Spotify are read and downloaded faster too.",
+  "MP3 files from Spotify links now have the best quality instead of 128 kbit/s, and OGG files are better as well. M4A and Opus are kept just as they come, without being encoded again.",
+  "When several recordings fit a song equally well, the one most people listen to is taken, every time."]),
  Release(version:"1.75",date:"Dec 31, 2026",notes:[
   "The song now lies on one of twelve media, each in three looks: LP, 45, 78, tape reel, cassette, MiniDisc, CD, music box, 8-track, game cartridge, floppy disk and jukebox. Every style brings its own.",
   "In full screen, click the medium in the display and the banner turns into the place where you choose. The ones beside it stand on their edge and turn to the front when you click, swipe or press an arrow key.",

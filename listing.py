@@ -3,7 +3,7 @@ Ends when its input is closed."""
 import json,os,re,sys,threading
 from pathlib import Path
 sys.dont_write_bytecode=True # nothing may be written into the app
-sys.path.insert(0,str(Path(__file__).resolve().parent));import fresh;sys.path.pop(0);fresh.use()
+sys.path.insert(0,str(Path(__file__).resolve().parent));import fresh,quick;sys.path.pop(0);fresh.use();quick.lean()
 sys.dont_write_bytecode=False
 kind,url=sys.argv[1:]
 def leave():
@@ -54,6 +54,7 @@ def channel():
     if troubles and not seen:raise RuntimeError(troubles[0])
 
 def playlist():
+    quick.spotify()
     from spotdl.utils.config import get_config,SPOTIFY_OPTIONS
     from spotdl.utils.spotify import SpotifyClient
     from spotdl.types.playlist import Playlist
